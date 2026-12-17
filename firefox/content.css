@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: MIT */
+@-moz-document url("about:newtab"), url("about:home") {
+  @media (prefers-color-scheme: dark) {
+    body {
+      background: radial-gradient(ellipse at 50% 26%, #362447, #21182d 54%, #17121f 100%) fixed !important;
+    }
+    .search-wrapper input {
+      border-radius: 22px !important;
+      border: 1px solid #a078be70 !important;
+      background-color: #392a49 !important;
+      color: #f5eafe !important;
+      box-shadow: 0 14px 45px #0b081460 !important;
+    }
+    .search-wrapper input:focus { outline: 1px solid #d0afea !important; }
+    .logo-and-wordmark { opacity: .84; }
+  }
+}

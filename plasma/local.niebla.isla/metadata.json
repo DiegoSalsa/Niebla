@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "local.niebla.isla",
+    "Name": "Isla · Niebla",
+    "Description": "Estado breve de batería, audio, descargas, temporizadores y procesos",
+    "Icon": "dialog-information-symbolic",
+    "Category": "System Information",
+    "Version": "1.1.0"
+  },
+  "X-Plasma-API-Minimum-Version": "6.8"
+}

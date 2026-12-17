@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "local.niebla.media",
+    "Name": "Música · Niebla",
+    "Description": "Reproducción y portada del reproductor activo",
+    "Icon": "audio-x-generic-symbolic",
+    "Category": "Multimedia",
+    "Version": "3.0"
+  },
+  "X-Plasma-API-Minimum-Version": "6.8"
+}

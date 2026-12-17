@@ -1,0 +1,13 @@
+{
+  "KPackageStructure": "KWin/Script",
+  "KPlugin": {
+    "Id": "niebla-auto",
+    "Name": "Distribución automática · Niebla",
+    "Description": "Mosaico opcional para el escritorio activo",
+    "Icon": "view-split-left-right",
+    "License": "GPL-3.0-or-later",
+    "Version": "1.0"
+  },
+  "X-Plasma-API": "javascript",
+  "X-Plasma-MainScript": "code/main.js"
+}

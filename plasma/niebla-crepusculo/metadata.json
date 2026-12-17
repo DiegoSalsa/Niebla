@@ -1,0 +1,9 @@
+{
+  "KPlugin": {
+    "Id": "niebla-crepusculo",
+    "Name": "Niebla · Crepúsculo",
+    "Description": "Paneles compactos con vidrio ciruela, malva y sombras suaves",
+    "Version": "1.1"
+  },
+  "X-Plasma-API": "5.0"
+}

@@ -1,0 +1,56 @@
+/* SPDX-License-Identifier: MIT
+ * Firefox 162: presentation only. Preserve Firefox's security and identity UI.
+ */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --niebla-base: #21192d;
+    --niebla-tools: #292034;
+    --niebla-text: #f4e9fa;
+    --niebla-tint: color-mix(in srgb, #ad81d0 22%, #2d213e);
+    --niebla-line: color-mix(in srgb, #a782c5 30%, transparent);
+    --toolbar-bgcolor: var(--niebla-tools) !important;
+    --toolbar-color: var(--niebla-text) !important;
+    --lwt-accent-color: var(--niebla-base) !important;
+    --lwt-text-color: var(--niebla-text) !important;
+    --arrowpanel-background: #2c223b !important;
+    --arrowpanel-color: var(--niebla-text) !important;
+    --arrowpanel-border-color: var(--niebla-line) !important;
+    --arrowpanel-border-radius: 13px !important;
+  }
+  #navigator-toolbox {
+    background-color: var(--niebla-base) !important;
+    border-bottom: 1px solid var(--niebla-line) !important;
+  }
+  #TabsToolbar { background: var(--niebla-base) !important; }
+  :is(.tab-background, #urlbar-background, #searchbar) {
+    border-radius: 11px !important;
+  }
+  .tabbrowser-tab:is([selected], [visuallyselected]) .tab-background {
+    background: var(--niebla-tint) !important;
+    border: 1px solid var(--niebla-line) !important;
+    box-shadow: 0 2px 6px #0e09183f !important;
+  }
+  .tabbrowser-tab:hover:not([selected]) .tab-background {
+    background: #332746 !important;
+  }
+  #tabbrowser-tabs {
+    --tab-min-height: 31px;
+    --tab-border-radius: 11px;
+  }
+  .tabbrowser-tab { padding-inline: 2px !important; }
+  #nav-bar {
+    padding-inline: 5px;
+    min-height: 41px;
+    box-shadow: none !important;
+  }
+  #urlbar-background {
+    background-color: #372b46 !important;
+    border: 1px solid var(--niebla-line) !important;
+  }
+  #urlbar[focused="true"] > #urlbar-background {
+    border: 1px solid #c09ae0 !important;
+  }
+  #urlbar[open] > #urlbar-background { background-color: #30243e !important; }
+  .urlbarView-row-inner { border-radius: 8px !important; }
+  menupopup { --panel-border-radius: 12px !important; }
+}

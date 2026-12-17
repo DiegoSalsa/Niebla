@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "Plasma/Wallpaper",
+  "KPlugin": {
+    "Id": "local.niebla.horas",
+    "Name": "Niebla · Horas de luz",
+    "Description": "La misma ciudad con un ciclo de luz local y reflejos animados",
+    "Icon": "preferences-desktop-wallpaper",
+    "License": "GPL-3.0-or-later",
+    "Version": "1.0"
+  },
+  "X-Plasma-API-Minimum-Version": "6.8"
+}

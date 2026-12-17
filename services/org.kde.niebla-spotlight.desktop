@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=Niebla Spotlight
+Description=Proyectos, repositorios, portapapeles y perfiles
+Type=Service
+Icon=system-search
+X-KDE-PluginInfo-Name=niebla-spotlight
+X-KDE-PluginInfo-Version=1.1.0
+X-KDE-PluginInfo-License=MIT
+X-KDE-PluginInfo-EnabledByDefault=true
+X-Plasma-API=DBus
+X-Plasma-DBusRunner-Service=org.niebla.Spotlight
+X-Plasma-DBusRunner-Path=/runner
+X-Plasma-Runner-Min-Letter-Count=2
+X-Plasma-Runner-Syntaxes=proyecto :q:,repositorio :q:,portapapeles,perfil :q:,niebla :q:
+X-Plasma-Runner-Syntax-Descriptions=Busca carpetas de trabajo,Abre un repositorio local,Abre el portapapeles visual,Cambia el perfil de Niebla,Ajusta módulos y configuración
+X-Plasma-Request-Actions-Once=true

@@ -1,0 +1,46 @@
+import QtQuick
+import QtQuick.Controls as Controls
+import QtQuick.Layouts
+
+ColumnLayout {
+    id: form
+    property string cfg_Schedule: "solar"
+    property real cfg_Latitude: -33.45
+    property real cfg_Longitude: -70.67
+    property alias cfg_PauseOnBattery: battery.checked
+    property alias cfg_PauseWhenCovered: maxWindow.checked
+
+    Controls.Label { text: qsTr("Horario de iluminación") }
+    Controls.ComboBox {
+        id: cycle
+        Layout.fillWidth: true
+        textRole: "label"
+        valueRole: "value"
+        model: [
+            {label: qsTr("Salida y puesta del sol"), value: "solar"},
+            {label: qsTr("Horario local fijo"), value: "clock"},
+            {label: qsTr("Amanecer"), value: "dawn"},
+            {label: qsTr("Día"), value: "day"},
+            {label: qsTr("Atardecer"), value: "dusk"},
+            {label: qsTr("Noche"), value: "night"}
+        ]
+        currentIndex: Math.max(0, indexOfValue(form.cfg_Schedule))
+        onActivated: form.cfg_Schedule = currentValue
+    }
+    RowLayout {
+        visible: cycle.currentValue === "solar"
+        Controls.Label { text: qsTr("Latitud / longitud") }
+        Controls.TextField {
+            text: Number(form.cfg_Latitude).toFixed(2)
+            validator: DoubleValidator { bottom: -89; top: 89; decimals: 4; locale: "C" }
+            onEditingFinished: { if (acceptableInput) form.cfg_Latitude = Number(text); }
+        }
+        Controls.TextField {
+            text: Number(form.cfg_Longitude).toFixed(2)
+            validator: DoubleValidator { bottom: -180; top: 180; decimals: 4; locale: "C" }
+            onEditingFinished: { if (acceptableInput) form.cfg_Longitude = Number(text); }
+        }
+    }
+    Controls.CheckBox { id: battery; text: qsTr("Pausar los reflejos con batería") }
+    Controls.CheckBox { id: maxWindow; text: qsTr("Pausar los reflejos con una ventana maximizada") }
+}

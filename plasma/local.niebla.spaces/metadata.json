@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "local.niebla.spaces",
+    "Name": "Escritorios · Niebla",
+    "Description": "Indicadores interactivos de los escritorios virtuales",
+    "Icon": "preferences-desktop-virtual",
+    "Category": "Windows and Tasks",
+    "Version": "1.0"
+  },
+  "X-Plasma-API-Minimum-Version": "6.8"
+}

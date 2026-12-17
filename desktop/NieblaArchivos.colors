@@ -1,0 +1,202 @@
+[ColorEffects:Disabled]
+Color=56,56,56
+ColorAmount=0
+ColorEffect=0
+ContrastAmount=0.65
+ContrastEffect=1
+IntensityAmount=0.1
+IntensityEffect=2
+
+[ColorEffects:Inactive]
+ChangeSelectionColor=true
+Color=112,111,110
+ColorAmount=0.025
+ColorEffect=2
+ContrastAmount=0.1
+ContrastEffect=2
+Enable=false
+IntensityAmount=0
+IntensityEffect=0
+
+[Colors:Button]
+BackgroundAlternate=49,63,73
+BackgroundNormal=45,59,67
+DecorationFocus=138,215,202
+DecorationHover=113,191,180
+ForegroundActive=138,215,202
+ForegroundInactive=170,183,198
+ForegroundLink=144,193,252
+ForegroundNegative=247,153,162
+ForegroundNeutral=243,201,137
+ForegroundNormal=231,237,244
+ForegroundPositive=151,218,170
+ForegroundVisited=205,174,247
+
+[Colors:Complementary]
+BackgroundAlternate=31,39,48
+BackgroundNormal=23,29,36
+DecorationFocus=138,215,202
+DecorationHover=113,191,180
+ForegroundActive=138,215,202
+ForegroundInactive=170,183,198
+ForegroundLink=144,193,252
+ForegroundNegative=247,153,162
+ForegroundNeutral=243,201,137
+ForegroundNormal=231,237,244
+ForegroundPositive=151,218,170
+ForegroundVisited=205,174,247
+
+[Colors:Header]
+BackgroundAlternate=39,51,60
+BackgroundNormal=32,44,52
+DecorationFocus=138,215,202
+DecorationHover=113,191,180
+ForegroundActive=138,215,202
+ForegroundInactive=170,183,198
+ForegroundLink=144,193,252
+ForegroundNegative=247,153,162
+ForegroundNeutral=243,201,137
+ForegroundNormal=231,237,244
+ForegroundPositive=151,218,170
+ForegroundVisited=205,174,247
+
+[Colors:Header][Inactive]
+BackgroundAlternate=37,49,56
+BackgroundNormal=31,42,48
+DecorationFocus=138,215,202
+DecorationHover=113,191,180
+ForegroundActive=138,215,202
+ForegroundInactive=170,183,198
+ForegroundLink=144,193,252
+ForegroundNegative=247,153,162
+ForegroundNeutral=243,201,137
+ForegroundNormal=231,237,244
+ForegroundPositive=151,218,170
+ForegroundVisited=205,174,247
+
+[Colors:Selection]
+BackgroundAlternate=64,99,98
+BackgroundNormal=56,91,92
+DecorationFocus=138,215,202
+DecorationHover=113,191,180
+ForegroundActive=138,215,202
+ForegroundInactive=170,183,198
+ForegroundLink=144,193,252
+ForegroundNegative=247,153,162
+ForegroundNeutral=243,201,137
+ForegroundNormal=245,251,250
+ForegroundPositive=151,218,170
+ForegroundVisited=205,174,247
+
+[Colors:Tooltip]
+BackgroundAlternate=32,40,50
+BackgroundNormal=39,48,59
+DecorationFocus=138,215,202
+DecorationHover=113,191,180
+ForegroundActive=138,215,202
+ForegroundInactive=170,183,198
+ForegroundLink=144,193,252
+ForegroundNegative=247,153,162
+ForegroundNeutral=243,201,137
+ForegroundNormal=231,237,244
+ForegroundPositive=151,218,170
+ForegroundVisited=205,174,247
+
+[Colors:View]
+BackgroundAlternate=28,39,47
+BackgroundNormal=23,32,39
+DecorationFocus=138,215,202
+DecorationHover=113,191,180
+ForegroundActive=138,215,202
+ForegroundInactive=174,191,197
+ForegroundLink=144,193,252
+ForegroundNegative=247,153,162
+ForegroundNeutral=243,201,137
+ForegroundNormal=232,239,241
+ForegroundPositive=151,218,170
+ForegroundVisited=205,174,247
+
+[Colors:Window]
+BackgroundAlternate=41,54,63
+BackgroundNormal=34,45,54
+DecorationFocus=138,215,202
+DecorationHover=113,191,180
+ForegroundActive=138,215,202
+ForegroundInactive=174,191,197
+ForegroundLink=144,193,252
+ForegroundNegative=247,153,162
+ForegroundNeutral=243,201,137
+ForegroundNormal=232,239,241
+ForegroundPositive=151,218,170
+ForegroundVisited=205,174,247
+
+[General]
+ColorScheme=BreezeDark
+Name=Niebla · Archivos
+Name[ar]=نسيم داكن
+Name[az]=Breeze - Tünd
+Name[bg]=Breeze Тъмен
+Name[bs]=Breeze tamna
+Name[ca@valencia]=Brisa fosca
+Name[ca]=Brisa fosca
+Name[cs]=Breeze Tmavé
+Name[da]=Breeze Dark
+Name[de]=Breeze Dunkel
+Name[el]=Breeze σκούρο
+Name[en_GB]=Breeze Dark
+Name[eo]=Breeze Dark
+Name[es]=Brisa oscuro
+Name[et]=Breeze tume
+Name[eu]=Breeze iluna
+Name[fi]=Tumma Breeze
+Name[fr]=Brise sombre
+Name[gl]=Brisa escura
+Name[he]=בריזה כהה
+Name[hi]=ब्रीज़ गहरा
+Name[hu]=Breeze Dark
+Name[ia]=Brisa obscure
+Name[id]=Breeze Gelap
+Name[is]=Breeze dökkt
+Name[it]=Brezza scuro
+Name[ja]=Breeze Dark
+Name[ka]=Breeze მუქი
+Name[ko]=어두운 Breeze
+Name[lt]=Breeze tamsus
+Name[lv]=„Breeze“ tumšais
+Name[nb]=Breeze mørk
+Name[nl]=Breeze Dark
+Name[nn]=Breeze mørk
+Name[pa]=ਬਰੀਜ਼ ਗੂੜ੍ਹਾ
+Name[pl]=Ciemna Bryza
+Name[pt]=Brisa Escuro
+Name[pt_BR]=Breeze Dark
+Name[ro]=Briză, întunecat
+Name[ru]=Breeze, тёмный вариант
+Name[sa]=वायुः अन्धकारः
+Name[sk]=Tmavý vánok
+Name[sl]=Sapica, temna
+Name[sr@ijekavian]=Поветарац тамни
+Name[sr@ijekavianlatin]=Povetarac tamni
+Name[sr@latin]=Povetarac tamni
+Name[sr]=Поветарац тамни
+Name[sv]=Breeze mörk
+Name[ta]=கரும் பிரீஸ்
+Name[tg]=Насими торик
+Name[tr]=Esinti Koyu
+Name[ug]=مەيىن شامال قاراڭغۇ
+Name[uk]=Темна Breeze
+Name[zh_CN]=Breeze 微风深色
+Name[zh_TW]=Breeze Dark
+shadeSortColumn=true
+
+[KDE]
+contrast=4
+frameContrast=0.42
+
+[WM]
+activeBackground=43,53,65
+activeBlend=252,252,252
+activeForeground=231,237,244
+inactiveBackground=31,38,48
+inactiveBlend=161,169,177
+inactiveForeground=170,183,198

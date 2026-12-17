@@ -1,0 +1,309 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""User-level installer. Snapshots stay outside the versioned source tree."""
+import argparse
+from datetime import datetime
+from filecmp import cmp
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "services"))
+import niebla_core as core
+
+BINS = core.HOME / ".local/bin"
+DEST = core.DATA / "niebla-suite"
+BACKUPS = core.STATE / "backups"
+ORIGINAL = core.STATE / "baseline"
+PACKAGE = ("install.py", "services", "ui", "firefox", "plasma", "kwin", "boot", "desktop", "tools", "VERSION")
+DESKTOP_ASSETS = {"NieblaArchivos.colors": "color-schemes", "NieblaCrepusculo.colorscheme": "konsole"}
+APPS = {
+    "local.niebla.settings": ("Niebla Settings", "preferences-desktop", "niebla-settings", "Settings;DesktopSettings;"),
+    "local.niebla.clipboard": ("Portapapeles · Niebla", "edit-paste", "niebla-clipboard", "Utility;"),
+    "niebla-spotlight": ("Niebla Spotlight", "system-search", "niebla-spotlight", "Utility;"),
+    # Retain the old launcher's identifier so task pins still resolve.
+    "niebla-modulos": ("Módulos de Niebla", "preferences-desktop", "niebla-settings", "Settings;DesktopSettings;"),
+    "niebla-proyectos": ("Proyectos · Niebla", "folder-development", "niebla-projects", "Development;"),
+}
+BIN_NAMES = [*{definition[2] for definition in APPS.values()}, "niebla-run", "niebla-modulos"]
+CONFS = ["plasma-org.kde.plasma.desktop-appletsrc", "kdeglobals", "kwinrc", "plasmarc",
+         "kglobalshortcutsrc", "krunnerrc", "klipperrc", "plasmanotifyrc"]
+SUITE_SERVICES = {
+    "org.niebla.Spotlight": DEST / "services/spotlight.py",
+    "org.niebla.Sistema": core.HOME / ".local/libexec/niebla-sistema.py",
+    "org.niebla.Media": core.HOME / ".local/libexec/niebla-media.py",
+}
+LIBEXEC = core.HOME / ".local/libexec"
+
+
+def package_target(asset):
+    if asset.name == "local.niebla.horas":
+        return core.DATA / "plasma/wallpapers" / asset.name
+    if asset.name == "aurorae-Niebla":
+        return core.DATA / "aurorae/themes/Niebla"
+    if asset.parent.name == "kwin":
+        category = "effects" if asset.name == "niebla-gesto" else "scripts"
+        return core.DATA / "kwin" / category / asset.name
+    if asset.name == "niebla-crepusculo":
+        return core.DATA / "plasma/desktoptheme" / asset.name
+    return core.DATA / "plasma/plasmoids" / asset.name
+
+
+def managed():
+    files = [core.CONFIG / name for name in CONFS]
+    files.append(core.NIEBLA / "profiles.json")
+    files.append(core.NIEBLA / "active.json")
+    files.extend(package_target(path) for category in ("plasma", "kwin") for path in (ROOT / category).iterdir() if path.is_dir())
+    files.extend(LIBEXEC / name for name in ("niebla-sistema.py", "niebla-media.py", "niebla-proyectos.py"))
+    files.extend(core.DATA / "applications" / (name + ".desktop") for name in (*APPS, "niebla-settings", "niebla-clipboard"))
+    files.extend(BINS / name for name in BIN_NAMES)
+    files.extend(core.DATA / "dbus-1/services" / (name + ".service") for name in SUITE_SERVICES)
+    files.append(core.DATA / "krunner/dbusplugins/org.kde.niebla-spotlight.desktop")
+    files.extend(DEST / name for name in PACKAGE)
+    files.extend(core.DATA / folder / name for name, folder in DESKTOP_ASSETS.items())
+    return list(dict.fromkeys(files))
+
+
+def private_directory(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.chmod(0o700)
+
+
+def copy(source, dest):
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if source.is_dir():
+        shutil.copytree(source, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    elif not dest.is_file() or not cmp(source, dest, shallow=False):
+        shutil.copy2(source, dest)
+
+
+def backup(name=None, legacy=None):
+    private_directory(BACKUPS)
+    name = name or datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    target = BACKUPS / name
+    target.mkdir(mode=0o700)
+    entries = []
+    for index, path in enumerate(managed()):
+        source = path
+        if legacy:
+            old = legacy / path.name
+            if (legacy / (path.name + ".ausente")).is_file():
+                entries.append({"path": str(path), "asset": None})
+                continue
+            if old.exists():
+                source = old
+        asset = str(index) if source.exists() else None
+        entries.append({"path": str(path), "asset": asset})
+        if asset:
+            copy(source, target / asset)
+    core.write_json(target / "manifest.json", entries)
+    return name
+
+
+def restore(name, archive=True):
+    if not re.fullmatch(r"[\w.-]+", name) or name in (".", ".."):
+        raise ValueError("Identificador inválido")
+    folder = BACKUPS / name
+    entries = json.loads((folder / "manifest.json").read_text())
+    allowed = set(map(str, managed()))
+    for entry in entries:
+        asset = entry["asset"]
+        if entry["path"] not in allowed or asset is not None and not re.fullmatch(r"\d+", asset):
+            raise ValueError("Ruta de recuperación ajena a Niebla")
+    if archive:
+        print("Estado previo archivado:", backup())
+    for entry in entries:
+        path = Path(entry["path"])
+        flag = entry["asset"]
+        if flag is not None:
+            copy(folder / flag, path)
+        elif path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.is_dir():
+            shutil.rmtree(path)
+    core.command("systemctl", "--user", "restart", "plasma-plasmashell.service", timeout=15)
+    core.command("systemctl", "--user", "stop", "plasma-krunner.service", check=False)
+    core.kwin("reconfigure")
+
+
+def compatibility():
+    required = ["busctl", "kpackagetool6", "plasmashell", "kwriteconfig6", "kreadconfig6", "kcmshell6",
+                "wpctl", "pactl", "qtpaths6", "ksystemstats"]
+    missing = [name for name in required if not shutil.which(name)]
+    if missing:
+        raise RuntimeError("Dependencias ausentes: " + ", ".join(missing))
+    qml_dir = Path(core.command("qtpaths6", "--query", "QT_INSTALL_QML"))
+    if not (qml_dir / "org/kde/ksysguard/sensors/qmldir").is_file():
+        raise RuntimeError("Falta el módulo QML org.kde.ksysguard.sensors (paquete libksysguard en Fedora).")
+    from gi.repository import Gio  # noqa: F401
+    from PySide6 import QtQml  # noqa: F401
+    info = core.command("plasmashell", "--version")
+    version = re.search(r"(\d+)\.(\d+)", info)
+    if not version or tuple(map(int, version.groups())) < (6, 8):
+        raise RuntimeError("Se requiere Plasma 6.8 o posterior")
+    if os.environ.get("XDG_SESSION_TYPE") != "wayland" and not os.environ.get("WAYLAND_DISPLAY"):
+        raise RuntimeError("Se requiere una sesión Wayland")
+    print(info + " · Wayland")
+
+
+def text(path, content, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file() or path.read_text() != content:
+        temporary = path.with_name("." + path.name + ".niebla.tmp")
+        temporary.write_text(content)
+        temporary.chmod(mode)
+        temporary.replace(path)
+
+
+def register_shortcut():
+    kga = "org.kde.kglobalaccel"
+    interface = "org.kde.KGlobalAccel"
+    path = "/kglobalaccel"
+    action = ["4", "org.kde.krunner.desktop", "_launch", "KRunner", "KRunner"]
+    key = 0x10000020
+    current = core.bus(kga, path, interface, "shortcut", "as", *action)[0]
+    if key in current:
+        return
+    occupied = core.bus(kga, path, interface, "getGlobalShortcutsByKey", "i", key)[0]
+    if occupied:
+        print("Meta+Espacio está asignado. Se conservó su acción actual.")
+        return
+    core.bus(kga, path, interface, "setForeignShortcut", "asai", *action, len(current) + 1, *current, key)
+
+
+def configure_layout(hide_folder):
+    blank = core.DATA / "niebla/desktop-view"
+    blank.mkdir(mode=0o700, parents=True, exist_ok=True)
+    source = r'''
+const top = (align) => panels().find(p => p.location === "top" && p.alignment === align);
+function panel(location, alignment, height, widgets) {
+    const p = new Panel;
+    p.location = location; p.alignment = alignment; p.height = height; p.floating = true;
+    for (const widget of widgets) p.addWidget(widget);
+    return p;
+}
+function ensure(p, id) {
+    return p.widgets().find(w=>w.type===id) || p.addWidget(id);
+}
+const left = top("left") || panel("top","left",34,["org.kde.plasma.kickerdash","local.niebla.spaces"]);
+const center = top("center") || panel("top","center",34,[]);
+const right = top("right") || panel("top","right",34,["org.kde.plasma.systemtray"]);
+const existingClock = center.widgets().filter(a=>a.type==="org.kde.plasma.digitalclock");
+if (!ensure(center,"local.niebla.isla"))
+    throw new Error("No se pudo crear el reloj de Niebla");
+for(const item of existingClock) item.remove();
+ensure(right,"local.niebla.control");
+if (!panels().some(p=>p.location==="bottom"&&p.widgets().some(a=>a.type==="org.kde.plasma.icontasks"))) {
+    const dock = panel("bottom","center",60,["org.kde.plasma.icontasks"]);
+    dock.hiding = "dodgewindows";
+}
+const desktop = desktops().find(d=>d.screen===0);
+if (desktop) {
+    desktop.currentConfigGroup=["General"];
+    if (BLANK) desktop.writeConfig("url", BLANK);
+    if (!desktop.widgets().some(w=>w.type==="local.niebla.media"))
+        desktop.addWidget("local.niebla.media");
+    if (desktop.wallpaperPlugin!=="local.niebla.horas") desktop.wallpaperPlugin="local.niebla.horas";
+    desktop.reloadConfig();
+}
+'''
+    core.plasma(source.replace("BLANK", json.dumps(blank.as_uri() if hide_folder else "")))
+
+
+def install(args):
+    compatibility()
+    private_directory(core.STATE)
+    if not ORIGINAL.exists():
+        name = backup("instalacion-original-" + datetime.now().strftime("%Y%m%d-%H%M%S"), args.baseline)
+        ORIGINAL.write_text(name + "\n")
+    for key in PACKAGE:
+        if ROOT != DEST:
+            copy(ROOT / key, DEST / key)
+    for category in ("plasma", "kwin"):
+        for asset in (ROOT / category).iterdir():
+            if asset.is_dir():
+                copy(asset, package_target(asset))
+    for name, directory in DESKTOP_ASSETS.items():
+        copy(ROOT / "desktop" / name, core.DATA / directory / name)
+    for name in ("niebla-sistema.py", "niebla-media.py", "niebla-proyectos.py"):
+        copy(ROOT / "services" / name, LIBEXEC / name)
+    for name, file in SUITE_SERVICES.items():
+        exec_command = f'/usr/bin/python3 "{file}"'
+        text(core.DATA / "dbus-1/services" / (name + ".service"), f"[D-BUS Service]\nName={name}\nExec={exec_command}\n")
+    copy(ROOT / "services/org.kde.niebla-spotlight.desktop", core.DATA / "krunner/dbusplugins/org.kde.niebla-spotlight.desktop")
+    commands = {
+        "niebla-settings": f'exec /usr/bin/python3 "{DEST}/services/application.py" "$@"',
+        "niebla-clipboard": f'exec /usr/bin/python3 "{DEST}/services/application.py" --clipboard "$@"',
+        "niebla-spotlight": 'exec busctl --user call org.kde.krunner /App org.kde.krunner.App display',
+        "niebla-projects": f'exec /usr/bin/python3 "{LIBEXEC}/niebla-proyectos.py" "$@"',
+        "niebla-run": f'exec /usr/bin/python3 "{LIBEXEC}/niebla-proyectos.py" run "$@"',
+        "niebla-modulos": f'exec "{BINS}/niebla-settings" "$@"',
+    }
+    for name, line in commands.items():
+        text(BINS / name, "#!/usr/bin/bash\n" + line + "\n", 0o755)
+    for name, definition in APPS.items():
+        title, icon, binary, categories = definition
+        contents = f'[Desktop Entry]\nType=Application\nName={title}\nIcon={icon}\nExec="{BINS / binary}"\nTerminal=false\nCategories={categories}\n'
+        if name == "niebla-modulos":
+            contents += "NoDisplay=true\n"
+        text(core.DATA / "applications" / (name + ".desktop"), contents)
+    for legacy in ("niebla-settings", "niebla-clipboard"):
+        path = core.DATA / "applications" / (legacy + ".desktop")
+        if path.exists():
+            path.unlink()
+    if args.project_root:
+        if not args.project_root.is_dir():
+            raise RuntimeError("La carpeta de proyectos no existe")
+        core.write_json(core.NIEBLA / "local.json", {"project_root": str(args.project_root.resolve())})
+    core.write("krunnerrc", "General", "FreeFloating", True)
+    core.write("krunnerrc", "Plugins", "niebla-spotlightEnabled", True)
+    core.write("kwinrc", "Plugins", "niebla-autoEnabled", True)
+    core.write("kwinrc", "Plugins", "niebla-gestoEnabled", True)
+    if args.layout:
+        configure_layout(args.empty_desktop)
+    if args.apply_appearance:
+        core.write("plasmarc", "Theme", "name", "niebla-crepusculo")
+        core.write("kwinrc", "org.kde.kdecoration2", "library", "org.kde.kwin.aurorae.v2")
+        core.write("kwinrc", "org.kde.kdecoration2", "theme", "__aurorae__svg__Niebla")
+        core.write("kwinrc", "Plugins", "magiclampEnabled", True)
+        core.command("plasma-apply-colorscheme", "NieblaArchivos", check=False)
+    core.command("systemctl", "--user", "stop", "plasma-krunner.service", check=False)
+    register_shortcut()
+    core.kwin("reconfigure")
+    print("Niebla " + (ROOT / "VERSION").read_text().strip() + " instalado")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["install", "check", "backup", "restore", "uninstall"])
+    parser.add_argument("name", nargs="?")
+    parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--project-root", type=Path)
+    parser.add_argument("--layout", action="store_true")
+    parser.add_argument("--apply-appearance", action="store_true")
+    parser.add_argument("--empty-desktop", action="store_true")
+    args = parser.parse_args()
+    os.umask(0o077)
+    if args.action == "check":
+        compatibility()
+    elif args.action == "backup":
+        print(backup())
+    elif args.action == "restore":
+        restore(args.name)
+    elif args.action == "uninstall":
+        restore(ORIGINAL.read_text().strip())
+    else:
+        install(args)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(1)

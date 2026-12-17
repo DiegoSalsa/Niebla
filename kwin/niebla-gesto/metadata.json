@@ -1,0 +1,15 @@
+{
+  "KPackageStructure": "KWin/Effect",
+  "KPlugin": {
+    "Id": "niebla-gesto",
+    "Name": "Gesto Ver escritorio · Niebla",
+    "Description": "Pellizcar con tres dedos para mostrar u ocultar el escritorio",
+    "Category": "Accessibility",
+    "Icon": "input-touchpad",
+    "EnabledByDefault": false,
+    "Version": "1.0",
+    "License": "GPL-3.0-or-later"
+  },
+  "X-Plasma-API": "declarativescript",
+  "X-KDE-Ordering": 60
+}

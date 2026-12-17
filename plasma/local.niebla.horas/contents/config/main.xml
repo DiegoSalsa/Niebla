@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="Schedule" type="String"><default>solar</default></entry>
+    <entry name="Latitude" type="Double"><default>-33.45</default></entry>
+    <entry name="Longitude" type="Double"><default>-70.67</default></entry>
+    <entry name="PauseOnBattery" type="Bool"><default>true</default></entry>
+    <entry name="PauseWhenCovered" type="Bool"><default>true</default></entry>
+  </group>
+</kcfg>
