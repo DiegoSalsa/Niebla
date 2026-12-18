@@ -2,6 +2,10 @@
 
 Personalización modular para Fedora 45 con KDE Plasma 6.8 y Wayland. Mantiene el escritorio flotante, el fondo de iluminación solar y la sesión de Swiftify. Los componentes propios son Qt Quick, KWin y servicios locales por D-Bus.
 
+![Escritorio Niebla de día, con una bandada cruzando el cielo, y de noche, con la luna y una estrella fugaz](docs/media/niebla-dia-y-noche.gif)
+
+Las fases de día y noche de **Niebla · Horas** capturadas en el escritorio real. El fondo usa el mismo paisaje y ajusta su iluminación al horario solar de tu ciudad.
+
 ##  Instala Niebla con tu agente
 
 **Copia el bloque completo y pégalo en un agente con acceso a tu equipo y a tu sesión gráfica.** Incluye el escritorio de Niebla 1.4, el clima y el horario solar de tu ciudad, las herramientas de desarrollo, Firefox, la música y el arranque opcional. El agente ejecuta, comprueba y documenta el resultado en una sola intervención. Tú decides sobre las autorizaciones de administrador, las cuentas y el reinicio.
