@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Id": "local.niebla.proyectos",
+        "Name": "Proyectos · Niebla",
+        "Description": "Ramas Git y servicios locales de proyectos",
+        "Icon": "folder-development-symbolic",
+        "License": "MIT",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.8"
+}

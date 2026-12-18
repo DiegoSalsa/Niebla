@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Id": "local.niebla.dockmotion",
+        "Name": "Movimiento del dock · Niebla",
+        "Description": "Animación discreta sobre los iconos del gestor de tareas nativo",
+        "Icon": "preferences-desktop-effects-symbolic",
+        "License": "MIT",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.8"
+}

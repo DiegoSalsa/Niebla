@@ -8,6 +8,8 @@ import sys
 import tempfile
 import time
 
+from niebla_features import process_start
+
 HOME = Path.home()
 DATA = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share")) / "niebla"
 STATE = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "niebla" / "sesiones"
@@ -41,28 +43,50 @@ def event(title, detail, notify=False):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
+def job(action, pid, label="", value=""):
+    subprocess.run(["busctl", "--user", "--timeout=2", "call", "org.niebla.Sistema", "/org/niebla/Sistema",
+                    "org.niebla.Sistema", "Job", "ssss", action, str(pid), label, value],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def report_progress(value):
+    owner = os.environ.get("NIEBLA_JOB_PID", "")
+    if not owner.isdecimal() or not value.isdecimal() or not 0 <= int(value) <= 100:
+        return 2
+    job("progress", owner, value=value)
+    return 0
+
+
 def tracked(command):
     if not command:
         return 2
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = STATE / f"{time.time_ns()}-{os.getpid()}.json"
+    pid = os.getpid()
+    path = STATE / f"{time.time_ns()}-{pid}.json"
     began = time.time()
-    name = " ".join(command[:2])
-    current = {"pid": os.getpid(), "proyecto": Path.cwd().name, "ruta": str(Path.cwd()),
+    name = Path(command[0]).name
+    if len(command) > 1 and command[1] in {"run", "dev", "build", "test", "compose", "check", "start"}:
+        name += " " + command[1]
+    if len(command) > 2 and command[1] == "run" and command[2] in {"dev", "build", "test", "check", "start"}:
+        name += " " + command[2]
+    current = {"pid": pid, "identidad": process_start(pid), "proyecto": Path.cwd().name, "ruta": str(Path.cwd()),
                "tarea": name, "inicio": began}
     write_json(path, current)
-    event("Proceso iniciado", f"{current['proyecto']} · {name}")
+    label = f"{current['proyecto']} · {name}"
+    job("start", pid, label)
+    status = 1
     try:
-        try:
-            status = subprocess.call(command)
-        except FileNotFoundError:
-            status = 127
+        status = subprocess.call(command, env=os.environ | {"NIEBLA_JOB_PID": str(pid)})
+    except FileNotFoundError:
+        status = 127
     except KeyboardInterrupt:
         status = 130
-    current.update(fin=time.time(), resultado=status)
-    write_json(path, current)
+    finally:
+        current.update(fin=time.time(), resultado=status)
+        write_json(path, current)
+        job("finish", pid)
     event("Proceso terminado" if status == 0 else "Proceso con incidencias",
-          f"{current['proyecto']} · {name} · {int(time.time()-began)} s · código {status}", notify=True)
+          f"{label} · {int(time.time()-began)} s · código {status}", notify=True)
     return status
 
 
@@ -145,4 +169,6 @@ def launch():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:3] == ["run", "--report"]:
+        sys.exit(report_progress(sys.argv[3]) if len(sys.argv) == 4 else 2)
     sys.exit(tracked(sys.argv[2:]) if sys.argv[1:2] == ["run"] else launch())

@@ -25,6 +25,7 @@ XML = """
   <method name="Actions"><arg type="a(sss)" direction="out"/></method>
  </interface>
  <interface name="org.niebla.Spotlight">
+  <method name="OpenProject"><arg type="s" direction="in"/></method>
   <method name="ApplyProfile"><arg type="s" direction="in"/></method>
   <method name="SetFocus"><arg type="b" direction="in"/></method>
   <method name="ReloadProfile"/>
@@ -138,6 +139,13 @@ class Service:
                 self.execute(args[0])
             elif name == "SetFocus":
                 set_focus(args[0])
+            elif name == "OpenProject":
+                location = args[0]
+                helper = str(core.HOME / ".local/bin/niebla-projects")
+                if not location:
+                    core.spawn(helper)
+                elif Path(location).is_absolute() and Path(location).is_dir():
+                    core.spawn(helper, location)
             elif name == "ApplyProfile":
                 self.apply_profile(args[0])
             elif name == "ReloadProfile":

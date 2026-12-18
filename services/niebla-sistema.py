@@ -6,6 +6,9 @@ import re
 import signal
 import subprocess
 import time
+from threading import Thread
+
+import niebla_features as features
 
 from gi.repository import Gio, GLib
 
@@ -23,11 +26,19 @@ VOLUME = "@DEFAULT_AUDIO_SINK@"
 XML = """
 <node><interface name="org.niebla.Sistema">
 <method name="Lease"/>
+<method name="Weather"/>
+<method name="Tint"><arg type="s" direction="in"/></method>
+<method name="Projects"/>
+<method name="Job"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
 <method name="Apply"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
 <method name="Event"><arg type="s" direction="in"/><arg type="s" direction="in"/></method>
 <method name="Timer"><arg type="s" direction="in"/></method>
 <property name="State" type="s" access="read"/>
 <property name="Activity" type="s" access="read"/>
+<property name="Forecast" type="s" access="read"/>
+<property name="ProjectsState" type="s" access="read"/>
+<property name="Build" type="s" access="read"/>
+<property name="Ambient" type="s" access="read"/>
 </interface></node>
 """
 
@@ -44,7 +55,12 @@ class Bridge:
         self.introspection = Gio.DBusNodeInfo.new_for_xml(XML)
         self.user.register_object(PATH, self.introspection.interfaces[0], self.dispatch, self.property, None)
         self.owner = Gio.bus_own_name_on_connection(self.user, NAME, Gio.BusNameOwnerFlags.NONE, None, None)
-        self.value = {"State": "{}", "Activity": "{}"}
+        self.value = dict.fromkeys(("State", "Activity", "Forecast", "ProjectsState", "Build", "Ambient"), "{}")
+        self.jobs = {}
+        self.refreshing = set()
+        self.weather_key = None
+        self.weather_due = 0
+        self.projects_due = 0
         self.state = {}
         self.last_lease = time.monotonic()
         self.timer_end = 0
@@ -104,6 +120,19 @@ class Bridge:
         args = parameters.unpack()
         if name == "Lease":
             self.last_lease = time.monotonic()
+        elif name == "Tint":
+            if args[0] in {"dawn", "day", "dusk", "night"}:
+                self.publish("Ambient", {"phase": args[0]})
+        elif name == "Weather":
+            self.last_lease = time.monotonic()
+            self.request_weather()
+        elif name == "Projects":
+            self.last_lease = time.monotonic()
+            if time.monotonic() >= self.projects_due:
+                self.projects_due = time.monotonic() + 4
+                self.fetch("ProjectsState", features.projects)
+        elif name == "Job":
+            self.update_job(*args)
         elif name == "Apply":
             GLib.idle_add(self.apply, *args)
         elif name == "Event":
@@ -115,6 +144,74 @@ class Bridge:
                 self.report("Temporizador" if self.timer_end else "Temporizador cancelado",
                             f"{args[0]} minutos" if self.timer_end else "", "timer")
         reply.return_value(None)
+
+    def fetch(self, key, read, finished=None):
+        if key in self.refreshing:
+            return
+        self.refreshing.add(key)
+
+        def complete(data):
+            self.refreshing.discard(key)
+            if finished:
+                finished(data)
+            else:
+                self.publish(key, data)
+            return GLib.SOURCE_REMOVE
+
+        def worker():
+            try:
+                data = read()
+            except (OSError, ValueError, TypeError, RuntimeError):
+                data = {}
+            GLib.idle_add(complete, data)
+
+        Thread(target=worker, daemon=True).start()
+
+    def request_weather(self):
+        settings = features.weather_settings()
+        if settings != self.weather_key:
+            self.weather_key = settings
+            self.weather_due = 0
+            self.publish("Forecast", {"status": "loading" if settings else "disabled"})
+        if not settings:
+            self.publish("Forecast", {"status": "disabled"})
+        elif time.monotonic() >= self.weather_due:
+            if "Forecast" in self.refreshing:
+                return
+            self.weather_due = time.monotonic() + 1800
+
+            def finished(data):
+                if settings != self.weather_key:
+                    return
+                if data.get("status") == "ready":
+                    self.publish("Forecast", data)
+                else:
+                    cached = json.loads(self.value["Forecast"])
+                    if time.time() - cached.get("stamp", 0) < 5400:
+                        self.publish("Forecast", cached | {"stale": True})
+                    else:
+                        self.publish("Forecast", data or {"status": "offline"})
+                    self.weather_due = time.monotonic() + 300
+
+            self.fetch("Forecast", lambda: features.forecast(settings), finished)
+
+    def update_job(self, action, pid, label, value):
+        if not pid.isdecimal() or len(pid) > 10:
+            return
+        if action == "start":
+            started = features.process_start(pid)
+            if not started or len(self.jobs) >= 24:
+                return
+            self.jobs[pid] = {"title": label[:104], "percent": -1, "identity": started}
+        elif action == "progress" and pid in self.jobs and value.isdecimal():
+            self.jobs[pid]["percent"] = min(100, int(value))
+        elif action == "finish":
+            self.jobs.pop(pid, None)
+        self.publish_build()
+
+    def publish_build(self):
+        latest = next(reversed(self.jobs.values()), {})
+        self.publish("Build", latest | {"count": len(self.jobs)})
 
     def apply(self, name, value):
         try:
@@ -226,7 +323,12 @@ class Bridge:
             subprocess.Popen(["notify-send", "-a", "Niebla", "Tiempo cumplido", "Terminó el temporizador"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.queue()
-        if time.monotonic() - self.last_lease > 24 and not self.timer_end:
+        stale = [pid for pid, job in self.jobs.items() if features.process_start(pid) != job["identity"]]
+        for pid in stale:
+            self.jobs.pop(pid, None)
+        if stale:
+            self.publish_build()
+        if time.monotonic() - self.last_lease > 24 and not (self.timer_end or self.jobs or self.refreshing):
             return self.quit()
         return GLib.SOURCE_CONTINUE
 

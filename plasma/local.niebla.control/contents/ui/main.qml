@@ -14,6 +14,8 @@ PlasmoidItem {
     readonly property var state: decode(status.properties.State)
     readonly property var media: players.currentPlayer
     readonly property string visualProfile: profileState.properties.Profile || "cotidiano"
+    readonly property string ambient: decode(status.properties.Ambient).phase || "night"
+    readonly property color accent: ({dawn:"#e3aaa8",day:"#9dcce3",dusk:"#ce9ade",night:"#bb97ec"})[ambient] || "#bb97ec"
     readonly property color ink: "#f6edfd"
     readonly property color dim: "#cdbce0"
     readonly property color surface: "#602a213b"
@@ -128,7 +130,7 @@ PlasmoidItem {
                 RowLayout {
                     Layout.fillWidth: true
                     Meter {
-                        id: audio; Layout.fillWidth: true; description: qsTr("Volumen")
+                        id: audio; Layout.fillWidth: true; description: qsTr("Volumen"); tint: control.accent
                         symbol: control.state.muted ? "audio-volume-muted-symbolic" : "audio-volume-high-symbolic"
                         softMuted: !!control.state.muted; enabled: control.state.volume != null
                         value: control.state.volume ?? 0

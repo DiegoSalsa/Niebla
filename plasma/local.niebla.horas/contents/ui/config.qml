@@ -9,6 +9,7 @@ ColumnLayout {
     property real cfg_Longitude: -70.67
     property alias cfg_PauseOnBattery: battery.checked
     property alias cfg_PauseWhenCovered: maxWindow.checked
+    property string cfg_AtmosphereMode: "auto"
     property alias cfg_ShowSkyLife: skyLife.checked
 
     Controls.Label { text: qsTr("Horario de iluminación") }
@@ -41,6 +42,20 @@ ColumnLayout {
             validator: DoubleValidator { bottom: -180; top: 180; decimals: 4; locale: "C" }
             onEditingFinished: { if (acceptableInput) form.cfg_Longitude = Number(text); }
         }
+    }
+    Controls.Label { text: qsTr("Atmósfera") }
+    Controls.ComboBox {
+        Layout.fillWidth: true
+        textRole: "label"; valueRole: "value"
+        model: [
+            {label: qsTr("Automática"), value: "auto"},
+            {label: qsTr("Seca"), value: "clear"},
+            {label: qsTr("Vista previa de lluvia"), value: "rain"},
+            {label: qsTr("Vista previa de niebla"), value: "fog"},
+            {label: qsTr("Apagada"), value: "off"}
+        ]
+        currentIndex: Math.max(0, indexOfValue(form.cfg_AtmosphereMode))
+        onActivated: form.cfg_AtmosphereMode = currentValue
     }
     Controls.CheckBox { id: skyLife; text: qsTr("Aves diurnas y estrellas fugaces nocturnas") }
     Controls.CheckBox { id: battery; text: qsTr("Pausar las animaciones con batería") }

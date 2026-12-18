@@ -17,10 +17,15 @@ PlasmoidItem {
     readonly property var activity: parse(system.properties.Activity)
     readonly property var player: players.currentPlayer
     readonly property bool listening: Plasmoid.configuration.ActivitiesEnabled
+    readonly property var build: parse(system.properties.Build)
+    readonly property string palettePhase: parse(system.properties.Ambient).phase || "night"
+    readonly property color capsuleTint: ({dawn:"#81566f",day:"#485981",dusk:"#775184",night:"#655185"})[palettePhase] || "#655185"
+    readonly property bool buildActive: listening && (build.count ?? 0) > 0
+    readonly property bool showBuild: buildActive && !eventVisible
     readonly property bool jobActive: listening && jobs.activeJobsCount > 0
     readonly property double expires: listening ? (state.timerEnd || 0) : 0
     readonly property bool eventVisible: listening && life.running
-    readonly property bool hasActivity: eventVisible || jobActive || expires > 0
+    readonly property bool hasActivity: eventVisible || buildActive || jobActive || expires > 0
     property var card: ({})
     property double lastStamp: 0
     property real activityWidth: hasActivity ? 156 : 0
@@ -34,10 +39,12 @@ PlasmoidItem {
         download: "folder-download-symbolic", timer: "chronometer-symbolic", music: "audio-x-generic-symbolic"
     })
     readonly property string art: eventVisible && card.kind === "music" ? String(card.cover || "") : ""
-    readonly property string glyph: eventVisible ? (glyphs[card.kind] || "dialog-information-symbolic") : jobActive ? glyphs.download : glyphs.timer
+    readonly property string glyph: eventVisible ? (glyphs[card.kind] || "dialog-information-symbolic") : showBuild ? glyphs.development : jobActive ? glyphs.download : glyphs.timer
     readonly property string timeLabel: now.toLocaleString(locale, "ddd d MMM  ·  HH:mm").replace(/\./g, "")
-    readonly property string titleText: eventVisible ? (card.title || "") : jobActive ? qsTr("Descarga en curso") : remaining()
-    readonly property string detailText: eventVisible ? (card.detail || "") : jobActive ? jobs.jobsPercentage + " %" : qsTr("Temporizador activo")
+    readonly property string titleText: eventVisible ? (card.title || "") : showBuild
+        ? (build.percent >= 0 ? qsTr("Proceso · %1 %").arg(build.percent) : qsTr("Proceso en curso"))
+        : jobActive ? qsTr("Descarga en curso") : remaining()
+    readonly property string detailText: eventVisible ? (card.detail || "") : showBuild ? build.title : jobActive ? jobs.jobsPercentage + " %" : qsTr("Temporizador activo")
 
     function parse(value) {
         try { return JSON.parse(value || "{}"); }
@@ -94,7 +101,9 @@ PlasmoidItem {
                 id: clockLabel
                 Layout.fillWidth: true
                 text: clock.timeLabel
-                color: "#f5ecfe"; font.pixelSize: 20
+                color: ({dawn:"#ffe4d9",day:"#e7f2ff",dusk:"#f8deff",night:"#f5ecfe"})[clock.palettePhase] || "#f5ecfe"
+                font.pixelSize: 20
+                Behavior on color { ColorAnimation { duration: 280 } }
                 horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
             }
             Rectangle {
@@ -102,7 +111,8 @@ PlasmoidItem {
                 Layout.fillHeight: true
                 visible: clock.activityWidth > 0
                 opacity: clock.hasActivity ? 1 : 0
-                clip: true; radius: height / 2; color: "#655185"
+                clip: true; radius: height / 2; color: clock.capsuleTint
+                Behavior on color { ColorAnimation { duration: 260 } }
                 Behavior on opacity { NumberAnimation { duration: 195 } }
                 RowLayout {
                     anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 6
@@ -125,7 +135,7 @@ PlasmoidItem {
 
     fullRepresentation: ColumnLayout {
         Layout.minimumWidth: 302; Layout.preferredWidth: 330
-        Layout.minimumHeight: 274; Layout.preferredHeight: clock.hasActivity ? 335 : 281
+        Layout.minimumHeight: 274; Layout.preferredHeight: clock.showBuild ? 360 : clock.hasActivity ? 335 : 281
         spacing: 4
         Rectangle {
             visible: clock.hasActivity; Layout.fillWidth: true; Layout.margins: 9; implicitHeight: 53; radius: 12; color: "#774c3b65"
@@ -140,6 +150,13 @@ PlasmoidItem {
                     Text { Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; text: clock.detailText; color: "#d7c1e7" }
                 }
             }
+        }
+        Controls.ProgressBar {
+            visible: clock.showBuild
+            Layout.fillWidth: true; Layout.leftMargin: 12; Layout.rightMargin: 12
+            from: 0; to: 100; value: Math.max(0, clock.build.percent ?? 0)
+            indeterminate: visible && (clock.build.percent ?? -1) < 0
+            Accessible.name: qsTr("Progreso del proceso")
         }
         RowLayout {
             Layout.fillWidth: true; Layout.leftMargin: 9; Layout.rightMargin: 9

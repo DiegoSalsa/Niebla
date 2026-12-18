@@ -22,6 +22,7 @@ DEST = core.DATA / "niebla-suite"
 BACKUPS = core.STATE / "backups"
 ORIGINAL = core.STATE / "baseline"
 PACKAGE = ("install.py", "services", "ui", "firefox", "plasma", "kwin", "boot", "desktop", "tools", "VERSION")
+LIBEXEC_ASSETS = ("niebla-sistema.py", "niebla-media.py", "niebla-proyectos.py", "niebla_features.py")
 DESKTOP_ASSETS = {"NieblaArchivos.colors": "color-schemes", "NieblaCrepusculo.colorscheme": "konsole"}
 APPS = {
     "local.niebla.settings": ("Niebla Settings", "preferences-desktop", "niebla-settings", "Settings;DesktopSettings;"),
@@ -33,7 +34,7 @@ APPS = {
 }
 BIN_NAMES = [*{definition[2] for definition in APPS.values()}, "niebla-run", "niebla-modulos"]
 CONFS = ["plasma-org.kde.plasma.desktop-appletsrc", "kdeglobals", "kwinrc", "plasmarc",
-         "kglobalshortcutsrc", "krunnerrc", "klipperrc", "plasmanotifyrc"]
+         "kglobalshortcutsrc", "krunnerrc", "klipperrc", "plasmanotifyrc", "kscreenlockerrc", "plasmashellrc"]
 SUITE_SERVICES = {
     "org.niebla.Spotlight": DEST / "services/spotlight.py",
     "org.niebla.Sistema": core.HOME / ".local/libexec/niebla-sistema.py",
@@ -59,8 +60,9 @@ def managed():
     files = [core.CONFIG / name for name in CONFS]
     files.append(core.NIEBLA / "profiles.json")
     files.append(core.NIEBLA / "active.json")
+    files.append(core.NIEBLA / "weather.json")
     files.extend(package_target(path) for category in ("plasma", "kwin") for path in (ROOT / category).iterdir() if path.is_dir())
-    files.extend(LIBEXEC / name for name in ("niebla-sistema.py", "niebla-media.py", "niebla-proyectos.py"))
+    files.extend(LIBEXEC / name for name in LIBEXEC_ASSETS)
     files.extend(core.DATA / "applications" / (name + ".desktop") for name in (*APPS, "niebla-settings", "niebla-clipboard"))
     files.extend(BINS / name for name in BIN_NAMES)
     files.extend(core.DATA / "dbus-1/services" / (name + ".service") for name in SUITE_SERVICES)
@@ -198,9 +200,14 @@ const existingClock = center.widgets().filter(a=>a.type==="org.kde.plasma.digita
 if (!ensure(center,"local.niebla.isla"))
     throw new Error("No se pudo crear el reloj de Niebla");
 for(const item of existingClock) item.remove();
+ensure(left,"local.niebla.proyectos");
+ensure(right,"local.niebla.clima");
 ensure(right,"local.niebla.control");
-if (!panels().some(p=>p.location==="bottom"&&p.widgets().some(a=>a.type==="org.kde.plasma.icontasks"))) {
-    const dock = panel("bottom","center",60,["org.kde.plasma.icontasks"]);
+const nativeDock = panels().find(p=>p.location==="bottom"&&p.widgets().some(a=>a.type==="org.kde.plasma.icontasks"));
+if (nativeDock) {
+    ensure(nativeDock,"local.niebla.dockmotion");
+} else {
+    const dock = panel("bottom","center",60,["org.kde.plasma.icontasks","local.niebla.dockmotion"]);
     dock.hiding = "dodgewindows";
 }
 const desktop = desktops().find(d=>d.screen===0);
@@ -231,7 +238,7 @@ def install(args):
                 copy(asset, package_target(asset))
     for name, directory in DESKTOP_ASSETS.items():
         copy(ROOT / "desktop" / name, core.DATA / directory / name)
-    for name in ("niebla-sistema.py", "niebla-media.py", "niebla-proyectos.py"):
+    for name in LIBEXEC_ASSETS:
         copy(ROOT / "services" / name, LIBEXEC / name)
     for name, file in SUITE_SERVICES.items():
         exec_command = f'/usr/bin/python3 "{file}"'
@@ -273,6 +280,11 @@ def install(args):
         core.write("kwinrc", "org.kde.kdecoration2", "theme", "__aurorae__svg__Niebla")
         core.write("kwinrc", "Plugins", "magiclampEnabled", True)
         core.command("plasma-apply-colorscheme", "NieblaArchivos", check=False)
+        core.write("kscreenlockerrc", "Greeter", "WallpaperPlugin", "local.niebla.horas")
+        group = ["--group", "Greeter", "--group", "Wallpaper", "--group", "local.niebla.horas", "--group", "General"]
+        for key, value in {"LockMode": "true", "Schedule": "night", "PauseOnBattery": "true"}.items():
+            core.command("kwriteconfig6", "--notify", "--file", "kscreenlockerrc", *group, "--key", key, value)
+
     core.command("systemctl", "--user", "stop", "plasma-krunner.service", check=False)
     register_shortcut()
     core.kwin("reconfigure")

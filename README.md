@@ -73,7 +73,7 @@ Ejecuta desde una sesión Plasma/Wayland. El instalador comprueba las dependenci
 
 `--layout` integra el reloj único, el centro de control y los demás elementos de Plasma en los paneles encontrados. Crea los paneles que faltan. `--empty-desktop` es una opción adicional de `--layout`. Apunta la vista de carpeta a un directorio vacío y conserva el contenido de Escritorio en su ubicación. Registra una carpeta con `--project-root /ruta/local` para que Spotlight pueda localizarla. La ruta se guarda fuera del repositorio.
 
-`--apply-appearance` selecciona el estilo de Plasma, la paleta y la decoración Aurorae de Niebla. Si el equipo ya tiene paneles personalizados, elige voluntariamente esta opción cuando quieras seleccionar esos estilos. Reabre Plasma o vuelve a iniciar sesión si el estilo anterior continúa en caché.
+`--apply-appearance` selecciona el estilo de Plasma, la paleta, la decoración Aurorae de Niebla y el fondo nocturno de la pantalla de bloqueo. Si el equipo ya tiene paneles personalizados, elige voluntariamente esta opción cuando quieras seleccionar esos estilos. Reabre Plasma o vuelve a iniciar sesión si el estilo anterior continúa en caché.
 
 ## Usar
 
@@ -119,3 +119,17 @@ El informe de medición muestra CPU como porcentaje de un núcleo, memoria propo
 ## Proyecto
 
 Niebla se distribuye bajo la [licencia MIT](LICENSE). Consulta el [registro de cambios](CHANGELOG.md) y la [procedencia de recursos](docs/licencias.md). El repositorio público contiene el código, la documentación y los recursos necesarios para reinstalar Niebla. Las copias de máquinas, los perfiles personales, los tokens y los historiales se guardan fuera de Git.
+
+### Atmósfera y actividad
+
+La fase nocturna retira el disco solar de la fotografía, añade estrellas fijas y dibuja una fase lunar aproximada, calculada localmente. La ciudad gana puntos de luz durante el atardecer y la noche. La niebla de amanecer, los vuelos ocasionales y la lluvia usan el mismo reloj del fondo. La opción **Atmósfera** permite elegir una vista previa seca, lluviosa o con niebla. La luna está colocada para encajar en el paisaje. Su posición en la imagen es artística. Las cápsulas toman matices de la fase actual y el gestor nativo conserva sus controles. El efecto de cursor del dock utiliza la estructura de tareas de Plasma 6.8 y se omite si la versión instalada no la expone. [Fases lunares de la NASA](https://science.nasa.gov/moon/moon-phases/)
+
+El pronóstico real es opcional. En `$XDG_CONFIG_HOME/niebla/weather.json` (por defecto, `~/.config/niebla/weather.json`) se puede guardar:
+
+```json
+{"enabled": true, "city": "Mi ciudad", "latitude": -35.4, "longitude": -71.7}
+```
+
+El fondo y el indicador del panel comparten el pronóstico de [Open‑Meteo](https://open-meteo.com/en/docs). Envían coordenadas redondeadas a una décima de grado y consultan el pronóstico cada 30 minutos durante el uso. Con `"enabled": false` se desactiva la consulta. El clima pierde vigencia cuando el servicio deja de responder, y las vistas previas del fondo siguen disponibles.
+
+El widget **Proyectos · Niebla** abre el lanzador, muestra ramas Git y reconoce los puertos que abren los procesos seguidos por Niebla. La isla del reloj muestra un proceso en curso al iniciarlo con `niebla-run`. Una compilación que mida sus etapas puede enviar porcentajes reales dentro del proceso con `niebla-run --report 45`. Las tareas que carecen de porcentaje se muestran con progreso indeterminado.

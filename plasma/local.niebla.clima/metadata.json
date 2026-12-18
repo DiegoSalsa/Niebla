@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Id": "local.niebla.clima",
+        "Name": "Clima · Niebla",
+        "Description": "Tiempo actual y pronóstico local",
+        "Icon": "weather-few-clouds-symbolic",
+        "License": "MIT",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.8"
+}

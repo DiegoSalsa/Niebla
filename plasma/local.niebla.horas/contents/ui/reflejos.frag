@@ -36,7 +36,6 @@ void main() {
     float reflection = primary * 0.084 + secondary * 0.038;
     color.rgb *= 1.0 + reflection * water;
     vec3 base = color.rgb;
-    float sun = (1.0 - smoothstep(.0, .11, distance(uv, vec2(.168, .435))));
     float luma = dot(base, vec3(.2126, .7152, .0722));
     vec3 morning = pow(base, vec3(.78, .82, .72)) * vec3(1.10, .97, 1.07);
     morning += vec3(.053, .020, .043) * (1.0 - luma);
@@ -44,9 +43,24 @@ void main() {
     noon = noon * vec3(.98, 1.09, 1.22) + vec3(.10, .15, .19) * (1.0 - luma);
     float sky = 1.0 - smoothstep(.35, .60, y);
     noon = mix(noon, vec3(.53, .71, .88), sky * .20);
-    vec3 midnight = base * vec3(.31, .40, .68) + vec3(.018, .026, .064);
-    midnight *= 1.0 - max(.36 * sun, .0);
-    midnight += vec3(.030, .025, .025) * water;
+    vec3 nightBase = base;
+    if (wLight.w > 0.0) {
+        const vec2 sunCenter = vec2(.168, .434);
+        float disk = length((uv - sunCenter) * vec2(1.777, 1.0));
+        if (disk < .055) {
+            vec3 leftSky = texture(source, vec2(.132, uv.y)).rgb;
+            vec3 rightSky = texture(source, vec2(.204, uv.y)).rgb;
+            vec3 surroundingSky = mix(leftSky, rightSky, smoothstep(.132, .204, uv.x));
+            nightBase = mix(nightBase, surroundingSky, 1.0 - smoothstep(.039, .055, disk));
+        }
+        float sunsetGlow = (1.0 - smoothstep(.035, .26, distance(uv, vec2(.17, .43)))) * (1.0 - water);
+        float nightLuma = dot(nightBase, vec3(.2126, .7152, .0722));
+        nightBase = mix(nightBase, vec3(nightLuma) * vec3(.76, .84, 1.06), sunsetGlow * .76);
+    }
+    vec3 midnight = nightBase * vec3(.21, .29, .56) + vec3(.010, .015, .042);
+    float streetLights = smoothstep(.49, .75, luma) * smoothstep(.44, .51, y) * (1.0 - smoothstep(.56, .64, y));
+    midnight += nightBase * streetLights * vec3(.21, .24, .18);
+    midnight += vec3(.026, .020, .040) * water;
     vec3 lighted = morning*wLight.x + noon*wLight.y + base*wLight.z + midnight*wLight.w;
     fragColor = vec4(clamp(lighted, 0.0, 1.0), color.a) * qt_Opacity;
 }

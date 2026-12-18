@@ -16,7 +16,7 @@ import clipboard
 import niebla_core as core
 from spotlight import match, normalize, root_id
 
-APP = QGuiApplication([])
+APP = QGuiApplication.instance() or QGuiApplication([])
 TEST_CODE = "const success = true;\nreturn success;"
 TEST_TEXT = "Un recordatorio público para la reunión."
 

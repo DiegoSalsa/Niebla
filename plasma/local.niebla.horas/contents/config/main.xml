@@ -7,6 +7,8 @@
     <entry name="Longitude" type="Double"><default>-70.67</default></entry>
     <entry name="PauseOnBattery" type="Bool"><default>true</default></entry>
     <entry name="PauseWhenCovered" type="Bool"><default>true</default></entry>
+    <entry name="AtmosphereMode" type="String"><default>auto</default></entry>
+    <entry name="LockMode" type="Bool"><default>false</default></entry>
     <entry name="ShowSkyLife" type="Bool"><default>true</default></entry>
   </group>
 </kcfg>

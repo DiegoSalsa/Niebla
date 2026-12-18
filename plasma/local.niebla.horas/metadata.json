@@ -6,7 +6,7 @@
     "Description": "Ciudad con iluminación solar, reflejos, aves y estrellas fugaces",
     "Icon": "preferences-desktop-wallpaper",
     "License": "GPL-3.0-or-later",
-    "Version": "1.1"
+    "Version": "1.2"
   },
   "X-Plasma-API-Minimum-Version": "6.8"
 }
