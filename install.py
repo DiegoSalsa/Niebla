@@ -60,6 +60,7 @@ def managed():
     files = [core.CONFIG / name for name in CONFS]
     files.append(core.NIEBLA / "profiles.json")
     files.append(core.NIEBLA / "active.json")
+    files.append(core.NIEBLA / "local.json")
     files.append(core.NIEBLA / "weather.json")
     files.extend(package_target(path) for category in ("plasma", "kwin") for path in (ROOT / category).iterdir() if path.is_dir())
     files.extend(LIBEXEC / name for name in LIBEXEC_ASSETS)
@@ -143,8 +144,13 @@ def compatibility():
     qml_dir = Path(core.command("qtpaths6", "--query", "QT_INSTALL_QML"))
     if not (qml_dir / "org/kde/ksysguard/sensors/qmldir").is_file():
         raise RuntimeError("Falta el módulo QML org.kde.ksysguard.sensors (paquete libksysguard en Fedora).")
-    from gi.repository import Gio  # noqa: F401
-    from PySide6 import QtQml  # noqa: F401
+    try:
+        from gi.repository import Gio  # noqa: F401
+        from PySide6 import QtQml  # noqa: F401
+    except ImportError as error:
+        raise RuntimeError(
+            "Python dependencies could not be loaded. On Fedora, check python3-gobject and python3-pyside6."
+        ) from error
     info = core.command("plasmashell", "--version")
     version = re.search(r"(\d+)\.(\d+)", info)
     if not version or tuple(map(int, version.groups())) < (6, 8):
@@ -186,7 +192,11 @@ def configure_layout(hide_folder):
 const top = (align) => panels().find(p => p.location === "top" && p.alignment === align);
 function panel(location, alignment, height, widgets) {
     const p = new Panel;
-    p.location = location; p.alignment = alignment; p.height = height; p.floating = true;
+    p.location = location;
+    p.alignment = alignment;
+    p.height = height;
+    p.lengthMode = "fit";
+    p.floating = true;
     for (const widget of widgets) p.addWidget(widget);
     return p;
 }
@@ -220,14 +230,13 @@ if (desktop) {
     desktop.reloadConfig();
 }
 '''
-    core.plasma(source.replace("BLANK", json.dumps(blank.as_uri() if hide_folder else "")))
+    core.plasma(source.replace("BLANK", json.dumps(blank.as_uri() if hide_folder else "")), timeout=25)
 
 
-def install(args):
-    compatibility()
+def install(args, snapshot=None):
     private_directory(core.STATE)
     if not ORIGINAL.exists():
-        name = backup("instalacion-original-" + datetime.now().strftime("%Y%m%d-%H%M%S"), args.baseline)
+        name = snapshot if snapshot and not args.baseline else backup(legacy=args.baseline)
         ORIGINAL.write_text(name + "\n")
     for key in PACKAGE:
         if ROOT != DEST:
@@ -265,8 +274,6 @@ def install(args):
         if path.exists():
             path.unlink()
     if args.project_root:
-        if not args.project_root.is_dir():
-            raise RuntimeError("La carpeta de proyectos no existe")
         core.write_json(core.NIEBLA / "local.json", {"project_root": str(args.project_root.resolve())})
     core.write("krunnerrc", "General", "FreeFloating", True)
     core.write("krunnerrc", "Plugins", "niebla-spotlightEnabled", True)
@@ -291,9 +298,29 @@ def install(args):
     print("Niebla " + (ROOT / "VERSION").read_text().strip() + " instalado")
 
 
+def setup(args):
+    print("Install the Niebla appearance, floating panels, wallpaper and widgets for this user.")
+    print("A private recovery snapshot will be saved before installing.")
+    try:
+        answer = input("Continue? [y/N] ")
+    except (EOFError, KeyboardInterrupt):
+        answer = ""
+    if answer.strip().casefold() not in {"y", "yes", "s", "sí", "si"}:
+        print("Installation cancelled.")
+        return
+
+    snapshot = backup()
+    print(f"Recovery snapshot: {snapshot}", flush=True)
+    print(f"Restore this snapshot with ./install.py restore {snapshot}", flush=True)
+    args.layout = True
+    args.apply_appearance = True
+    install(args, snapshot)
+    print("If Plasma still shows cached styles, sign out and log in again when ready.")
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["install", "check", "backup", "restore", "uninstall"])
+    parser.add_argument("action", choices=["setup", "install", "check", "backup", "restore", "uninstall"])
     parser.add_argument("name", nargs="?")
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--project-root", type=Path)
@@ -311,7 +338,15 @@ def main():
     elif args.action == "uninstall":
         restore(ORIGINAL.read_text().strip())
     else:
-        install(args)
+        if os.geteuid() == 0:
+            raise RuntimeError("Run the installer as your desktop user.")
+        if args.project_root and not args.project_root.is_dir():
+            raise RuntimeError("La carpeta de proyectos no existe")
+        compatibility()
+        if args.action == "setup":
+            setup(args)
+        else:
+            install(args)
 
 if __name__ == "__main__":
     try:

@@ -1,0 +1,14 @@
+estado,segundos,proceso,cpu_un_nucleo_pct,pss_mib,render_gpu_pct
+sesion_habitual,6.03,kwin_wayland,13.76,,
+sesion_habitual,6.03,niebla-media.py,0.33,21.36,
+sesion_habitual,6.03,niebla-sistema.py,0.00,16.99,
+sesion_habitual,6.03,plasmashell,3.65,225.72,2.16
+sesion_habitual,6.03,soloist,0.99,60.19,
+sesion_habitual,6.03,swiftify,0.66,194.26,0.00
+settings_visible,6.04,Settings,0.17,73.79,0.00
+settings_visible,6.04,kwin_wayland,14.08,,
+settings_visible,6.04,niebla-media.py,0.50,21.21,
+settings_visible,6.04,niebla-sistema.py,0.17,16.87,
+settings_visible,6.04,plasmashell,3.81,224.93,2.02
+settings_visible,6.04,soloist,1.33,60.19,
+settings_visible,6.04,swiftify,0.66,193.89,0.00

@@ -1,0 +1,4 @@
+estado,segundos,proceso,cpu_un_nucleo_pct,pss_mib,render_gpu_pct
+current_session_ac,60.02,kwin_wayland,15.49,,
+current_session_ac,60.02,niebla-sistema.py,0.03,20.77,
+current_session_ac,60.02,plasmashell,0.15,228.34,0.00

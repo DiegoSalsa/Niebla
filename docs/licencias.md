@@ -10,5 +10,6 @@
 | Colloid | El tema externo instalado previamente conserva su propia licencia y se excluye de la copia. [Proyecto original](https://github.com/vinceliuice/Colloid-icon-theme) |
 | Firefox y uBlock Origin | Se conservan fuera de Git. El complemento oficial de Raymond Hill declara GPLv3. [Mozilla Add-ons](https://addons.mozilla.org/firefox/addon/ublock-origin/) |
 | Swiftify, Soloist, CAVA y metadatos de Spotify | Dependencias o servicios externos conservados en su instalación previa. Se excluyen ejecutables, claves, cachés, arte remoto y datos de cuenta. |
+| Galería y demostración | Capturas y montaje propios del escritorio de referencia. El ejemplo MPRIS utiliza metadatos de prueba y arte de Niebla. Los logotipos visibles pertenecen a sus respectivos proyectos. |
 
 La implementación de Spotlight sigue el protocolo D-Bus de KRunner. El CSS de Niebla se escribió para el Firefox instalado después de revisar enfoques comunitarios. [Metadatos de KRunner](https://develop.kde.org/docs/plasma/krunner/metadata/) · [WhiteSur Firefox](https://github.com/vinceliuice/WhiteSur-firefox-theme) · [Firefox CSS Hacks](https://github.com/MrOtherGuy/firefox-csshacks)

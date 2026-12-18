@@ -55,11 +55,11 @@ def spawn(*args):
                      stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def bus(service, path, interface, method, signature=None, *args, system=False):
+def bus(service, path, interface, method, signature=None, *args, system=False, timeout=4):
     call = ["busctl", "--system" if system else "--user", "--json=short", "call", service, path, interface, method]
     if signature:
         call.extend([signature, *map(str, args)])
-    output = command(*call)
+    output = command(*call, timeout=timeout)
     return json.loads(output).get("data") if output else None
 
 
@@ -72,8 +72,8 @@ def write(keyfile, group, key, value=None):
     command(*args, "--delete" if value is None else str(value).lower() if isinstance(value, bool) else str(value))
 
 
-def plasma(script):
-    return bus("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript", "s", script)
+def plasma(script, *, timeout=4):
+    return bus("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "evaluateScript", "s", script, timeout=timeout)
 
 
 def kwin(method, *args):
