@@ -1,5 +1,10 @@
 # Registro de cambios
 
+## 1.3.0
+
+- El cielo del fondo Niebla · Horas tiene pequeñas bandadas de aves durante las fases de luz y estrellas fugaces durante la noche.
+- El movimiento ambiental respeta la pausa configurada con batería y ventanas maximizadas. Los efectos de cielo se pueden desactivar en la configuración del fondo.
+
 ## 1.2.0
 
 - Añade CPU, RAM, GPU y temperatura al centro de control mediante los sensores nativos de KDE.

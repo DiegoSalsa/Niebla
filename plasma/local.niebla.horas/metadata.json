@@ -3,10 +3,10 @@
   "KPlugin": {
     "Id": "local.niebla.horas",
     "Name": "Niebla · Horas de luz",
-    "Description": "La misma ciudad con un ciclo de luz local y reflejos animados",
+    "Description": "Ciudad con iluminación solar, reflejos, aves y estrellas fugaces",
     "Icon": "preferences-desktop-wallpaper",
     "License": "GPL-3.0-or-later",
-    "Version": "1.0"
+    "Version": "1.1"
   },
   "X-Plasma-API-Minimum-Version": "6.8"
 }

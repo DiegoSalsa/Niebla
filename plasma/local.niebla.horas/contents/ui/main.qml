@@ -124,4 +124,15 @@ WallpaperItem {
         Behavior on nightLight { enabled: wallpaper.running; NumberAnimation { duration: 1600 } }
         fragmentShader: "reflejos.frag.qsb"
     }
+    Loader {
+        anchors.fill: parent
+        active: wallpaper.running && wallpaper.visible && art.status === Image.Ready
+                && wallpaper.configuration.ShowSkyLife
+        sourceComponent: SkyLife {
+            seconds: wallpaper.frame / 20
+            imageScale: reflection.imageScale
+            dayLight: wallpaper.daylight.x + wallpaper.daylight.y + wallpaper.daylight.z
+            nightLight: wallpaper.daylight.w
+        }
+    }
 }

@@ -9,6 +9,7 @@ ColumnLayout {
     property real cfg_Longitude: -70.67
     property alias cfg_PauseOnBattery: battery.checked
     property alias cfg_PauseWhenCovered: maxWindow.checked
+    property alias cfg_ShowSkyLife: skyLife.checked
 
     Controls.Label { text: qsTr("Horario de iluminación") }
     Controls.ComboBox {
@@ -41,6 +42,7 @@ ColumnLayout {
             onEditingFinished: { if (acceptableInput) form.cfg_Longitude = Number(text); }
         }
     }
-    Controls.CheckBox { id: battery; text: qsTr("Pausar los reflejos con batería") }
-    Controls.CheckBox { id: maxWindow; text: qsTr("Pausar los reflejos con una ventana maximizada") }
+    Controls.CheckBox { id: skyLife; text: qsTr("Aves diurnas y estrellas fugaces nocturnas") }
+    Controls.CheckBox { id: battery; text: qsTr("Pausar las animaciones con batería") }
+    Controls.CheckBox { id: maxWindow; text: qsTr("Pausar las animaciones con una ventana maximizada") }
 }
