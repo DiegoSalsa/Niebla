@@ -2,7 +2,7 @@
 
 Personalización modular para Fedora 45 con KDE Plasma 6.8 y Wayland. Mantiene el escritorio flotante, el fondo de iluminación solar y la sesión de Swiftify. Los componentes propios son Qt Quick, KWin y servicios locales por D-Bus.
 
-## ✨ Instala Niebla con tu agente
+##  Instala Niebla con tu agente
 
 **Copia el bloque completo y pégalo en un agente con acceso a tu equipo y a tu sesión gráfica.** Incluye el escritorio, las herramientas de desarrollo, Firefox, la música y el arranque opcional. El agente debe ejecutar, comprobar y documentar el resultado en una sola intervención. Tú conservas el control de las autorizaciones de administrador, las cuentas y el reinicio.
 
