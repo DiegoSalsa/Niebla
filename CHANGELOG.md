@@ -1,11 +1,11 @@
 # Registro de cambios
+
 ## 1.4.0
 
 - Cielo nocturno con estrellas, fase lunar aproximada y sin el disco solar de la fotografía.
 - Pronóstico opcional de Open-Meteo, lluvia sobre el ventanal, niebla, luces de ciudad y vuelos ocasionales.
 - Widget de proyectos y seguimiento de procesos en la isla existente.
 - Transición de color en las cápsulas, realce de iconos al pasar el cursor, notificaciones con fondo ciruela y sombra suave y bloqueo nocturno con reflejos.
-
 
 ## 1.3.0
 
