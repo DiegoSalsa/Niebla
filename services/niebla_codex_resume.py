@@ -37,6 +37,31 @@ def project_chats(project, sessions):
     return matches
 
 
+class ThreadDates:
+    """Keep timestamps from the same replies Puro Accounts uses for its list."""
+
+    def __init__(self, server):
+        self.server = server
+        self.dates = {}
+
+    def request(self, method, params):
+        result = self.server.request(method, params)
+        threads = result.get("data")
+        if method == "thread/list" and isinstance(threads, list):
+            for thread in threads:
+                if not isinstance(thread, dict) or not isinstance(thread.get("id"), str):
+                    continue
+                created = thread.get("createdAt")
+                updated = thread.get("updatedAt")
+                created = created if type(created) is int else 0
+                updated = updated if type(updated) is int else created
+                self.dates[thread["id"]] = updated, created
+        return result
+
+    def recency(self, chat):
+        return self.dates.get(chat["id"], (0, 0))
+
+
 def resume(project, dialog, start):
     data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     installation = data / "puro-accounts-app" / "current"
@@ -73,7 +98,9 @@ def resume(project, dialog, start):
         with connect(codex_executable(), store, profile) as (server, account, _home):
             if verified_account(server, store, account) is None:
                 raise Problem("Vincula de nuevo la cuenta seleccionada en Puro Accounts.")
-            chats = project_chats(project, sessions(server, shared=True))
+            history = ThreadDates(server)
+            chats = project_chats(project, sessions(history, shared=True))
+            chats.sort(key=history.recency, reverse=True)
         if not chats:
             dialog("--msgbox", f"No hay chats de Codex asociados a {project.name}.")
             return

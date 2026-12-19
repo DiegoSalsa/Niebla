@@ -33,8 +33,9 @@ The desktop setup runs as your user. Firefox styling and Fedora boot themes are 
 Select a project in **Proyectos · Niebla**, then choose **Retomar en Codex**.
 With Puro Accounts installed and its shared local history enabled, select
 an account and, when prompted, a chat. The project path and its Git worktrees
-determine which chats are listed. Puro Accounts opens the selected local
-thread in ChatGPT Desktop.
+determine which chats are listed. The most recently updated conversations
+appear first, including archived chats. Puro Accounts opens the selected
+local thread in ChatGPT Desktop.
 
 ## City and weather
 
