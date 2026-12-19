@@ -28,6 +28,14 @@ Use `./install.py install` to register the components without applying the Niebl
 
 The desktop setup runs as your user. Firefox styling and Fedora boot themes are optional separate steps. The music widget uses the player you already run through MPRIS. The project tools use Git, your editor and any development runtimes you already have configured.
 
+## Resume in Codex
+
+Select a project in **Proyectos · Niebla**, then choose **Retomar en Codex**.
+With Puro Accounts installed and its shared local history enabled, select
+an account and, when prompted, a chat. The project path and its Git worktrees
+determine which chats are listed. Puro Accounts opens the selected local
+thread in ChatGPT Desktop.
+
 ## City and weather
 
 1. Find the public latitude and longitude of your city using a map or [Open-Meteo's city lookup](https://open-meteo.com/en/docs/geocoding-api).

@@ -140,6 +140,7 @@ def launch():
     project = Path(path)
     candidates = services(project)
     options = ["editor", "Abrir VS Code", "sesion", "Abrir VS Code y Konsole", "historial", "Ver sesiones recientes"]
+    options.extend(["codex", "Retomar en Codex"])
     for index, (label, _) in enumerate(candidates):
         options.extend([str(index), f"Ejecutar {label} en Konsole"])
     action = dialog("--menu", f"{project.name} · Git y terminal local", *options)
@@ -152,6 +153,9 @@ def launch():
         if shutil.which(command[0]):
             start(["konsole", "--hold", "--separate", "--profile", "Niebla · Crepúsculo", "--workdir", path,
                    "-e", str(HOME / ".local/bin/niebla-run"), *command])
+    if action == "codex":
+        from niebla_codex_resume import resume
+        resume(project, dialog, start)
     if action == "historial":
         lines = []
         for file in sorted(STATE.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True):
