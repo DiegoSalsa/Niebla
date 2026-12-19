@@ -51,3 +51,24 @@ Forecasts are requested from [Open-Meteo](https://open-meteo.com/en/docs) with c
 Backups live under `${XDG_STATE_HOME:-$HOME/.local/state}/niebla/backups`. `restore` saves the current state before restoring the selected snapshot and reloads Plasma. `uninstall` restores the initial managed configuration. If you moved the source checkout, the installed recovery script is under `${XDG_DATA_HOME:-$HOME/.local/share}/niebla-suite/install.py`.
 
 For Firefox styles, use `./firefox/profile.py install` and restart Firefox normally. To revert them, close Firefox and run `./firefox/profile.py uninstall`. Follow the [Fedora boot and recovery guide](arranque.md) if you choose to install Plymouth and Plasma Login Manager artwork.
+
+## Niebla Memory
+
+Run `./install.py memory` to create a private Markdown file under
+`${XDG_CONFIG_HOME:-$HOME/.config}/niebla/memory/` and link the installed
+Puro Accounts profiles to it. Run it again after adding a profile.
+The command preserves existing profile instructions and points them to the
+shared file. Codex discovers these instructions when starting a session.
+
+Open the shared `AGENTS.md` in Kate to consult, edit, or remove preferences
+and work rules. Keep project decisions in Markdown files in the same private
+folder and share only decisions intended for your collaborators in the
+repository's own `AGENTS.md` or existing documentation. Other agents with
+permission to read local files can be directed to the relevant file.
+ChatGPT sessions need access to the file through their environment or an
+explicitly provided source.
+
+`./install.py backup` saves the memory in the private snapshot.
+`./install.py restore-memory SNAPSHOT_ID` archives the current state and
+recovers the memory from the selected snapshot without reloading Plasma.
+Desktop restore and uninstall operate on the desktop configuration.
