@@ -76,18 +76,21 @@ PlasmoidItem {
                     Layout.fillWidth: true; Layout.bottomMargin: 3
                     Text { text: qsTr("Centro de control"); color: control.ink; font.pixelSize: 23; font.weight: Font.DemiBold }
                     Item { Layout.fillWidth: true }
-                    Kirigami.Icon {
-                        Layout.preferredWidth: 20; Layout.preferredHeight: 20
-                        source: control.state.onBattery ? "battery-symbolic" : "battery-charging-symbolic"
-                        isMask: true; color: "#d4b3fc"
-                    }
-                    ColumnLayout {
-                        spacing: 0
-                        Text { text: (control.state.battery ?? "—") + " %"; color: control.ink; font.pixelSize: 13; font.weight: Font.DemiBold }
-                        Text {
-                            text: control.state.onBattery ? qsTr("En batería")
-                                  : control.state.charging ? qsTr("Cargando") : qsTr("Conectado")
-                            color: control.dim; font.pixelSize: 10
+                    RowLayout {
+                        visible: control.state.hasBattery === true
+                        Kirigami.Icon {
+                            Layout.preferredWidth: 20; Layout.preferredHeight: 20
+                            source: control.state.onBattery ? "battery-symbolic" : "battery-charging-symbolic"
+                            isMask: true; color: "#d4b3fc"
+                        }
+                        ColumnLayout {
+                            spacing: 0
+                            Text { text: (control.state.battery ?? "—") + " %"; color: control.ink; font.pixelSize: 13; font.weight: Font.DemiBold }
+                            Text {
+                                text: control.state.onBattery ? qsTr("En batería")
+                                      : control.state.charging ? qsTr("Cargando") : qsTr("Conectado")
+                                color: control.dim; font.pixelSize: 10
+                            }
                         }
                     }
                 }

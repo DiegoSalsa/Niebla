@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
+import org.kde.plasma.workspace.dbus as DBus
 
 ColumnLayout {
     id: form
@@ -11,6 +12,15 @@ ColumnLayout {
     property alias cfg_PauseWhenCovered: maxWindow.checked
     property string cfg_AtmosphereMode: "auto"
     property alias cfg_ShowSkyLife: skyLife.checked
+
+    readonly property bool hasBattery: batteryDevice.properties.IsPresent === true && batteryDevice.properties.Type === 2
+    DBus.Properties {
+        id: batteryDevice
+        busType: DBus.BusType.System
+        service: "org.freedesktop.UPower"
+        path: "/org/freedesktop/UPower/devices/DisplayDevice"
+        iface: "org.freedesktop.UPower.Device"
+    }
 
     Controls.Label { text: qsTr("Horario de iluminación") }
     Controls.ComboBox {
@@ -58,6 +68,10 @@ ColumnLayout {
         onActivated: form.cfg_AtmosphereMode = currentValue
     }
     Controls.CheckBox { id: skyLife; text: qsTr("Aves diurnas y estrellas fugaces nocturnas") }
-    Controls.CheckBox { id: battery; text: qsTr("Pausar las animaciones con batería") }
+    Controls.CheckBox {
+        id: battery
+        visible: form.hasBattery
+        text: qsTr("Pausar las animaciones con batería")
+    }
     Controls.CheckBox { id: maxWindow; text: qsTr("Pausar las animaciones con una ventana maximizada") }
 }

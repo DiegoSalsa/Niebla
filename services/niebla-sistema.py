@@ -23,6 +23,7 @@ UP = ("org.freedesktop.UPower", "/org/freedesktop/UPower", "org.freedesktop.UPow
 BR = ("org.kde.ScreenBrightness", "/org/kde/ScreenBrightness/display0", "org.kde.ScreenBrightness.Display")
 NIGHT = ("org.kde.KWin.NightLight", "/org/kde/KWin/NightLight", "org.kde.KWin.NightLight")
 VOLUME = "@DEFAULT_AUDIO_SINK@"
+UPOWER_TYPE_BATTERY = 2
 XML = """
 <node><interface name="org.niebla.Sistema">
 <method name="Lease"/>
@@ -255,22 +256,26 @@ class Bridge:
             mute = "MUTED" in audio
         except (OSError, ValueError, IndexError, subprocess.SubprocessError):
             volume, mute = None, False
+        has_battery = bat.get("IsPresent") is True and bat.get("Type") == UPOWER_TYPE_BATTERY
+        percentage = bat.get("Percentage") if has_battery else None
         max_light = br.get("MaxBrightness") or 1
         state = {
             "wifi": nm.get("WirelessEnabled"), "bluetooth": bt.get("Powered"),
             "volume": round(volume) if volume is not None else None, "muted": mute,
             "light": round(br["Brightness"] * 100 / max_light) if "Brightness" in br else None,
-            "maxLight": max_light, "battery": round(bat["Percentage"]) if "Percentage" in bat else None,
-            "onBattery": up.get("OnBattery"),
-            "charging": bat.get("State") == 1,
+            "maxLight": max_light, "hasBattery": has_battery,
+            "battery": round(percentage) if percentage is not None else None,
+            "onBattery": up.get("OnBattery") if has_battery else None,
+            "charging": has_battery and bat.get("State") == 1,
             "night": nl.get("enabled"), "nightRunning": nl.get("running"),
             "profiles": [profile.get("Profile") for profile in ps.get("Profiles", [])],
             "profile": ps.get("ActiveProfile"), "timerEnd": self.timer_end
         }
         if self.state:
-            if state["onBattery"] is not None and state["onBattery"] != self.state.get("onBattery"):
-                self.report("Cargador desconectado" if state["onBattery"] else "Cargador conectado",
-                            f"{state['battery']} % de batería", "power")
+            previous_on_battery = self.state.get("onBattery")
+            if previous_on_battery is not None and state["onBattery"] is not None and state["onBattery"] != previous_on_battery:
+                detail = f"{state['battery']} % de batería" if state["battery"] is not None else ""
+                self.report("Cargador desconectado" if state["onBattery"] else "Cargador conectado", detail, "power")
             elif state["light"] is not None and state["light"] != self.state.get("light"):
                 self.report("Brillo", f"{state['light']} %", "brightness")
             elif state["volume"] is not None and (state["volume"], state["muted"]) != (self.state.get("volume"), self.state.get("muted")):

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as C
 import QtQuick.Layouts
+import org.kde.plasma.workspace.dbus as DBus
 
 C.ApplicationWindow {
     id: window
@@ -18,6 +19,14 @@ C.ApplicationWindow {
     readonly property var pages: [qsTr("Apariencia"), qsTr("Escritorio"), qsTr("Comportamiento"), qsTr("Rendimiento"), qsTr("Sistema"), qsTr("Perfiles")]
     readonly property var profileKeys: ["desarrollo", "cotidiano", "concentracion", "ahorro"]
     readonly property var modeKeys: ["solar", "clock", "dawn", "day", "dusk", "night"]
+    readonly property bool hasBattery: batteryDevice.properties.IsPresent === true && batteryDevice.properties.Type === 2
+    DBus.Properties {
+        id: batteryDevice
+        busType: DBus.BusType.System
+        service: "org.freedesktop.UPower"
+        path: "/org/freedesktop/UPower/devices/DisplayDevice"
+        iface: "org.freedesktop.UPower.Device"
+    }
     Connections {
         target: backend
         function onMade() { window.status = backend.snapshot(); }
@@ -130,9 +139,17 @@ C.ApplicationWindow {
         id: performance
         ColumnLayout {
             spacing: 8
-            SettingRow { title: qsTr("Pausa con batería"); detail: qsTr("Detiene el movimiento del paisaje"); action: qsTr("Activar"); onActivated: backend.wallpaper("battery", "true") }
+            SettingRow {
+                visible: window.hasBattery
+                title: qsTr("Pausa con batería"); detail: qsTr("Detiene el movimiento del paisaje")
+                action: qsTr("Activar"); onActivated: backend.wallpaper("battery", "true")
+            }
             SettingRow { title: qsTr("Pausa con ventana maximizada"); action: qsTr("Activar"); onActivated: backend.wallpaper("cover", "true") }
-            SettingRow { title: qsTr("Energía y comportamiento con batería"); detail: qsTr("Suspensión, carga y ahorro en KDE"); onActivated: backend.open("energia") }
+            SettingRow {
+                title: window.hasBattery ? qsTr("Energía y comportamiento con batería") : qsTr("Energía")
+                detail: window.hasBattery ? qsTr("Suspensión, carga y ahorro en KDE") : qsTr("Suspensión y ahorro en KDE")
+                onActivated: backend.open("energia")
+            }
             RowLayout {
                 C.Label { Layout.fillWidth: true; text: qsTr("Perfil energético") }
                 C.Button { text: qsTr("Ahorro"); onClicked: backend.power("power-saver") }
@@ -179,6 +196,7 @@ C.ApplicationWindow {
                 ]
                 SettingRow {
                     required property var modelData
+                    visible: modelData.id !== "battery" || window.hasBattery
                     title: modelData.label; detail: modelData.detail || ""; toggle: true
                     value: !!window.status.profiles[window.editing][modelData.id]
                     onSwitched: value => backend.save(window.editing, modelData.id, value)
