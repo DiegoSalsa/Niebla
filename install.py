@@ -23,7 +23,8 @@ DEST = core.DATA / "niebla-suite"
 BACKUPS = core.STATE / "backups"
 ORIGINAL = core.STATE / "baseline"
 PACKAGE = ("install.py", "services", "ui", "firefox", "plasma", "kwin", "boot", "desktop", "tools", "VERSION")
-LIBEXEC_ASSETS = ("niebla-sistema.py", "niebla-media.py", "niebla-proyectos.py", "niebla_features.py")
+LIBEXEC_ASSETS = ("niebla-sistema.py", "niebla-media.py", "niebla-proyectos.py", "niebla_features.py",
+                  "niebla_codex_resume.py")
 DESKTOP_ASSETS = {"NieblaCiruela.colors": "color-schemes", "NieblaCrepusculo": "icons",
                   "NieblaCrepusculo.colorscheme": "konsole",
                   "NieblaCrepusculo.profile": "konsole",

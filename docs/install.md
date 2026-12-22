@@ -44,6 +44,15 @@ Any MPRIS player can supply the music widget. For a Spotify Premium account, the
 
 With Swiftify running, the local Soloist status can be checked with `soloist ctl status -D "${XDG_DATA_HOME:-$HOME/.local/share}/Swiftify/soloist"`. A paired active device reports `logged in: yes` and `active device: yes`. The Spotify account, downloaded binaries, API keys, sessions and caches are managed locally by their respective applications. Update Soloist from its official download page when its build expires.
 
+## Resume in Codex
+
+Select a project in **Proyectos · Niebla**, then choose **Retomar en Codex**.
+With Puro Accounts installed and its shared local history enabled, select
+an account and, when prompted, a chat. The project path and its Git worktrees
+determine which chats are listed. The most recently updated conversations
+appear first, including archived chats. Puro Accounts opens the selected
+local thread in ChatGPT Desktop.
+
 ## City and weather
 
 1. Find the public latitude and longitude of your city using a map or [Open-Meteo's city lookup](https://open-meteo.com/en/docs/geocoding-api).
