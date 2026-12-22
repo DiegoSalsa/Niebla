@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import select
 import shutil
 import stat
 import subprocess
@@ -21,6 +22,13 @@ from niebla_privacy import CREDENTIAL
 
 MAX_FILES = 1000
 MAX_TOTAL = 2 * 1024 ** 3
+HARD_MAX_FILES = 5000
+HARD_MAX_TOTAL = 8 * 1024 ** 3
+MIN_TOTAL = 1024 ** 2
+MAX_CANDIDATES = 20000
+MAX_CANDIDATE_BYTES = 8 * 1024 ** 2
+PROJECT_JSON_LIMIT = 4 * 1024 ** 2
+DEFAULT_LIMITS = {"files": MAX_FILES, "totalBytes": MAX_TOTAL}
 CHUNK = 65536
 PRIVATE = {".git", ".ssh", ".gnupg", ".aws", ".docker", ".kube", ".pki", ".config", "keyrings",
            "node_modules", "__pycache__", "build", "dist", "target", "vendor", "venv", "credentials",
@@ -123,6 +131,31 @@ def validate_entry(value):
     return value
 
 
+def validate_limits(value):
+    if (not isinstance(value, dict) or value.keys() != DEFAULT_LIMITS.keys()
+            or type(value["files"]) is not int or type(value["totalBytes"]) is not int
+            or not 1 <= value["files"] <= HARD_MAX_FILES
+            or not MIN_TOTAL <= value["totalBytes"] <= HARD_MAX_TOTAL):
+        raise ValueError("Límites inválidos: 1–5000 archivos y 1–8192 MiB por proyecto.")
+    return value.copy()
+
+
+def negotiated_limits(local, remote=None):
+    left = validate_limits(local)
+    right = validate_limits(DEFAULT_LIMITS if remote is None else remote)
+    return {key: min(left[key], right[key]) for key in DEFAULT_LIMITS}
+
+
+def check_limits(count, size, limits):
+    if count > limits["files"] or size > limits["totalBytes"]:
+        raise net.Rejected(413, f"El proyecto supera el límite autorizado de {limits['files']} archivos o "
+                                f"{limits['totalBytes'] // MIN_TOTAL} MiB.")
+
+
+def check_inventory(files, limits):
+    check_limits(len(files), sum(item["size"] for item in files.values()), limits)
+
+
 def scan(file, authorize, target=None):
     info = os.fstat(file.fileno())
     if not stat.S_ISREG(info.st_mode) or info.st_size > net.MAX_FILE:
@@ -158,22 +191,53 @@ def entry(root, name, authorize):
         return None
 
 
-def candidates(root):
-    if shutil.which("git"):
-        probe = subprocess.run(["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
-                               capture_output=True, timeout=5)
-        if probe.returncode == 0 and probe.stdout.strip() == b"true":
-            listing = subprocess.run(["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-                                     capture_output=True, check=True, timeout=15)
-            yield from sorted(set(os.fsdecode(item) for item in listing.stdout.split(b"\0") if item))
-            return
+def git_project(root):
+    if not shutil.which("git"):
+        return False
+    probe = subprocess.run(["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+                           capture_output=True, timeout=5)
+    return probe.returncode == 0 and probe.stdout.strip() == b"true"
+
+
+def candidates(root, git=None):
+    if git is None:
+        git = git_project(root)
+    if git:
+        command = ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z"]
+        listing, count, deadline = bytearray(), 0, monotonic() + 15
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+            try:
+                while True:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0 or not select.select([process.stdout], [], [], remaining)[0]:
+                        raise subprocess.TimeoutExpired(command, 15)
+                    chunk = os.read(process.stdout.fileno(), CHUNK)
+                    if not chunk:
+                        break
+                    count += chunk.count(b"\0")
+                    if count > MAX_CANDIDATES or len(listing) + len(chunk) > MAX_CANDIDATE_BYTES:
+                        raise net.Rejected(413, "El proyecto excede el límite de exploración.")
+                    listing.extend(chunk)
+                status = process.wait(timeout=max(0.01, deadline - monotonic()))
+                if status:
+                    raise subprocess.CalledProcessError(status, command)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        yield from sorted(set(os.fsdecode(item) for item in bytes(listing).split(b"\0") if item))
+        return
+    count = 0
     for directory, children, files in os.walk(root, followlinks=False):
+        count += 1 + len(files)
+        if count > MAX_CANDIDATES:
+            raise net.Rejected(413, "El proyecto excede el límite de exploración.")
         children[:] = sorted(child for child in children if safe_part(child) and not (Path(directory) / child).is_symlink())
         for name in sorted(files):
             yield str((Path(directory) / name).relative_to(root))
 
 
-def manifest(root, authorize):
+def manifest(root, authorize, limits=DEFAULT_LIMITS):
+    limits = validate_limits(limits)
     files, excluded, total = {}, 0, 0
     for name in candidates(root):
         authorize()
@@ -188,21 +252,64 @@ def manifest(root, authorize):
             continue
         files[name] = item
         total += item["size"]
-        if len(files) > MAX_FILES or total > MAX_TOTAL:
-            raise net.Rejected(413, "El proyecto supera el límite de 1000 archivos o 2 GiB.")
-    return {"files": files, "excluded": excluded}
+        check_limits(len(files), total, limits)
+    return {"files": files, "excluded": excluded, "limits": limits}
 
 
-def validate_manifest(value):
-    if not isinstance(value, dict) or not isinstance(value.get("files"), dict) or len(value["files"]) > MAX_FILES:
+def validate_manifest(value, limits=DEFAULT_LIMITS):
+    limits = validate_limits(limits)
+    if not isinstance(value, dict) or not isinstance(value.get("files"), dict):
         raise ValueError("Inventario de proyecto inválido.")
     files = value["files"]
+    check_limits(len(files), 0, limits)
     for name, item in files.items():
         relative_path(name)
         validate_entry(item)
-    if sum(item["size"] for item in files.values()) > MAX_TOTAL:
-        raise ValueError("El proyecto remoto excede el tamaño permitido.")
+    check_inventory(files, limits)
     return files
+
+
+def check_capacity(root, name, new, authorize, limits):
+    """Check real working-tree usage before accepting direct file operations."""
+    limits = validate_limits(limits)
+    target = path_in(root, name)
+    git = git_project(root)
+    sizes = {}
+    total = 0
+    for index, candidate in enumerate(candidates(root, git)):
+        if index % 64 == 0:
+            authorize()
+        try:
+            path = root.joinpath(*relative_path(candidate).parts)
+            if path.resolve(strict=False) != path:
+                continue
+            info = path.lstat()
+        except (OSError, ValueError) as error:
+            if isinstance(error, net.Rejected):
+                raise
+            continue
+        if stat.S_ISREG(info.st_mode) and info.st_size <= net.MAX_FILE:
+            sizes[candidate] = info.st_size
+            total += info.st_size
+            if len(sizes) > HARD_MAX_FILES or total > HARD_MAX_TOTAL:
+                raise net.Rejected(413, "El proyecto supera los límites máximos de exploración.")
+    authorize()
+    current = sizes.get(name)
+    if new is None:
+        if current is None:
+            raise net.Rejected(409, "El archivo no pertenece al inventario compartido.")
+        check_limits(len(sizes), total, limits)
+        return
+    if current is None:
+        if target.exists():
+            raise net.Rejected(409, "El archivo existente está excluido del inventario compartido.")
+        if git:
+            ignored = subprocess.run(["git", "-C", str(root), "check-ignore", "-q", "--", name], timeout=5)
+            if ignored.returncode == 0:
+                raise net.Rejected(409, "El archivo está ignorado por Git en el equipo receptor.")
+            if ignored.returncode != 1:
+                raise net.Rejected(409, "No se pudo comprobar el archivo con Git.")
+    check_limits(len(sizes) + (current is None), total - (current or 0) + new["size"], limits)
 
 
 class Projects:
@@ -244,56 +351,69 @@ class Projects:
             self.slots.release()
             raise
 
-    def install(self, root, name, previous, new, writer, authorize, preserve=False):
+    def install(self, root, name, previous, new, writer, authorize, preserve=False, limits=DEFAULT_LIMITS):
         validate_entry(new)
         authorize()
-        with self.transfer(), parent_directory(root, name, create=True) as (parent, filename):
+        check_capacity(root, name, new, authorize, limits)
+        # Do not create user project directories for an incomplete or abusive
+        # transfer. Validate the private staged data and quota first.
+        with self.transfer(), tempfile.TemporaryFile(dir=self.directory) as incoming:
+            writer(incoming)
+            incoming.flush()
+            incoming.seek(0)
+            contents = scan(incoming, authorize)
+            if contents["size"] != new["size"] or contents["digest"] != new["digest"]:
+                raise net.Rejected(409, "Los datos recibidos no coinciden con el archivo anunciado.")
+            with self.write_lock:
+                authorize()
+                self.commit_file(root, name, previous, new, incoming, authorize, preserve, limits)
+
+    def commit_file(self, root, name, previous, new, incoming, authorize, preserve, limits):
+        with parent_directory(root, name, create=True) as (parent, filename):
             temporary = ".niebla-part-" + uuid.uuid4().hex
             descriptor = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
             with os.fdopen(descriptor, "w+b") as file:
                 try:
-                    writer(file)
+                    incoming.seek(0)
+                    while chunk := incoming.read(CHUNK):
+                        authorize()
+                        file.write(chunk)
                     file.flush()
-                    file.seek(0)
-                    contents = scan(file, authorize)
-                    if contents["size"] != new["size"] or contents["digest"] != new["digest"]:
-                        raise net.Rejected(409, "Los datos recibidos no coinciden con el archivo anunciado.")
-                    with self.write_lock:
-                        authorize()
-                        with parent_directory(root, name) as (current, _):
-                            first, second = os.fstat(parent), os.fstat(current)
-                            if (first.st_dev, first.st_ino) != (second.st_dev, second.st_ino):
-                                raise net.Rejected(409, "La carpeta de destino cambió durante la transferencia.")
+                    check_capacity(root, name, new, authorize, limits)
+                    with parent_directory(root, name) as (current, _):
+                        first, second = os.fstat(parent), os.fstat(current)
+                        if (first.st_dev, first.st_ino) != (second.st_dev, second.st_ino):
+                            raise net.Rejected(409, "La carpeta de destino cambió durante la transferencia.")
+                    try:
+                        with open_regular(parent, filename) as source:
+                            actual = scan(source, authorize)
+                            mode = stat.S_IMODE(os.fstat(source.fileno()).st_mode) & 0o666
+                    except FileNotFoundError:
+                        actual, mode = None, 0o600
+                    if actual != previous:
+                        raise net.Rejected(409, "El archivo de destino cambió; se conserva el original.")
+                    if actual is not None and preserve:
+                        saved = self.directory / "project-conflicts"
+                        saved.mkdir(mode=0o700, exist_ok=True)
+                        backup = saved / f"{uuid.uuid4().hex}-{filename[:60]}"
+                        with open_regular(parent, filename) as source, backup.open("xb") as output:
+                            if scan(source, authorize, output) != previous:
+                                raise net.Rejected(409, "El archivo cambió al guardar su copia previa.")
+                            backup.chmod(0o600)
+                    os.fchmod(file.fileno(), mode | (0o100 if new["executable"] else 0))
+                    authorize()
+                    if previous is None:
+                        # A new file must never replace one created concurrently.
                         try:
-                            with open_regular(parent, filename) as source:
-                                actual = scan(source, authorize)
-                                mode = stat.S_IMODE(os.fstat(source.fileno()).st_mode) & 0o666
-                        except FileNotFoundError:
-                            actual, mode = None, 0o600
-                        if actual != previous:
-                            raise net.Rejected(409, "El archivo de destino cambió; se conserva el original.")
-                        if actual is not None and preserve:
-                            saved = self.directory / "project-conflicts"
-                            saved.mkdir(mode=0o700, exist_ok=True)
-                            backup = saved / f"{uuid.uuid4().hex}-{filename[:60]}"
-                            with open_regular(parent, filename) as source, backup.open("xb") as output:
-                                if scan(source, authorize, output) != previous:
-                                    raise net.Rejected(409, "El archivo cambió al guardar su copia previa.")
-                                backup.chmod(0o600)
-                        os.fchmod(file.fileno(), mode | (0o100 if new["executable"] else 0))
-                        authorize()
-                        if previous is None:
-                            # A new file must never replace one created concurrently.
-                            try:
-                                os.link(temporary, filename, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
-                            except FileExistsError as error:
-                                raise net.Rejected(409, "Se creó un archivo de destino durante la transferencia.") from error
-                        else:
-                            # Revalidate after staging and any conflict backup; replacements are atomic.
-                            with open_regular(parent, filename) as source:
-                                if scan(source, authorize) != previous:
-                                    raise net.Rejected(409, "El archivo de destino volvió a cambiar.")
-                            os.replace(temporary, filename, src_dir_fd=parent, dst_dir_fd=parent)
+                            os.link(temporary, filename, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+                        except FileExistsError as error:
+                            raise net.Rejected(409, "Se creó un archivo de destino durante la transferencia.") from error
+                    else:
+                        # Revalidate after staging and any conflict backup; replacements are atomic.
+                        with open_regular(parent, filename) as source:
+                            if scan(source, authorize) != previous:
+                                raise net.Rejected(409, "El archivo de destino volvió a cambiar.")
+                        os.replace(temporary, filename, src_dir_fd=parent, dst_dir_fd=parent)
                 finally:
                     try:
                         os.unlink(temporary, dir_fd=parent)
@@ -327,15 +447,20 @@ class Projects:
             core.write_json(self.path, updated)
             self.baselines = updated
 
-    def synchronize(self, peer, alias, root, request, download, upload, authorize, resolution=None):
-        local = manifest(root, authorize)
-        remote = request("/v1/projects/manifest", {"project": alias})
-        there = validate_manifest(remote)
+    def synchronize(self, peer, alias, root, request, download, upload, authorize, resolution=None, limits=DEFAULT_LIMITS):
+        limits = validate_limits(limits)
+        remote = request("/v1/projects/manifest", {"project": alias, "limits": limits})
+        if not isinstance(remote, dict):
+            raise ValueError("Inventario remoto inválido.")
+        limits = negotiated_limits(limits, remote.get("limits"))
+        there = validate_manifest(remote, limits)
+        local = manifest(root, authorize, limits)
         here = local["files"]
         with self.lock:
             base = self.baselines.get(peer, {}).get(alias, {}).copy()
             old_conflicts = self.conflicts.get(peer, {}).get(alias, {}).copy()
-        common, conflicts = {}, {}
+        common, conflicts, transfers = {}, {}, []
+        projected_here, projected_there = dict(here), dict(there)
         updated = 0
         for name in sorted(here.keys() | there.keys() | base.keys()):
             if resolution and name != resolution["path"]:
@@ -355,28 +480,46 @@ class Projects:
                     action = "push"
                 elif resolution["choice"] == "remote" and right is not None:
                     action = "pull"
+            if action == "same":
+                if baseline != left:
+                    common[name] = left
+            elif action == "push":
+                projected_there[name] = left
+                transfers.append((name, action, left, right))
+            elif action == "pull":
+                projected_here[name] = right
+                transfers.append((name, action, left, right))
+            else:
+                conflicts[name] = {"local": left, "remote": right}
+        # The union of two individually valid inventories can exceed the quota.
+        # Reject the plan before sending anything and apply reductions first.
+        check_inventory(projected_here, limits)
+        check_inventory(projected_there, limits)
+
+        def size_change(operation):
+            _, action, left, right = operation
+            delta = (left["size"] if left else 0) - (right["size"] if right else 0)
+            return delta if action == "push" else -delta
+
+        for name, action, left, right in sorted(transfers, key=size_change):
+            authorize()
             try:
-                if action == "same":
-                    if baseline != left:
-                        common[name] = left
-                elif action == "push":
+                if action == "push":
                     with self.stage(root, name, left, authorize) as staged:
-                        upload(name, right, left, staged, bool(resolution))
+                        upload(name, right, left, staged, bool(resolution), limits)
                     common[name] = left
                     updated += 1
                 elif action == "pull":
-                    self.install(root, name, left, right, lambda target: download(name, right, target), authorize,
-                                 preserve=bool(resolution))
+                    self.install(root, name, left, right, lambda target: download(name, right, target, limits), authorize,
+                                 preserve=bool(resolution), limits=limits)
                     common[name] = right
                     updated += 1
-                else:
-                    conflicts[name] = {"local": left, "remote": right}
             except net.Rejected as error:
                 if error.code != 409:
                     raise
                 conflicts[name] = {"local": left, "remote": right}
         if common:
-            request("/v1/projects/ack", {"project": alias, "files": common})
+            request("/v1/projects/ack", {"project": alias, "files": common, "limits": limits})
             self.remember(peer, alias, common, authorize)
         with self.lock:
             authorize()

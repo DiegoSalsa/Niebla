@@ -303,8 +303,8 @@ class Request(BaseHTTPRequestHandler):
         finally:
             deadline.cancel()
 
-    def json_body(self):
-        size = self.length(MAX_JSON)
+    def json_body(self, limit=MAX_JSON):
+        size = self.length(limit)
         deadline = Timer(2 * TIMEOUT, self.abort)
         deadline.daemon = True
         deadline.start()

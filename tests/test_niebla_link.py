@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 import base64
+from hashlib import sha256
 from ipaddress import IPv4Interface
 import json
 import os
@@ -423,6 +424,93 @@ class LinkTest(unittest.TestCase):
         self.b.local("revoke", self.a.id, "projects")
         with self.assertRaises(net.Rejected):
             sync()
+
+    def test_project_limits_negotiate_and_reject_an_oversized_union(self):
+        self.pair()
+        a, b = self.root / "quota-a", self.root / "quota-b"
+        a.mkdir()
+        b.mkdir()
+        (a / "a.txt").write_text("left")
+        (b / "b.txt").write_text("right")
+
+        def configure(local, remote, files, total):
+            local.local("projectLimits", remote.id, json.dumps({"project": "quota", "limits": {
+                "files": files, "totalBytes": total}}))
+
+        with patch.object(link.core, "DATA", self.root / "quota-registry"):
+            for local, remote, root in ((self.a, self.b, a), (self.b, self.a, b)):
+                local.local("allow", remote.id, "projects")
+                local.local("shareProject", remote.id, json.dumps({"project": "quota", "path": str(root)}))
+        self.assertEqual(self.a.state()["devices"][0]["sharedProjects"][0]["limits"], projects.DEFAULT_LIMITS)
+        with self.assertRaises(ValueError):
+            configure(self.a, self.b, projects.HARD_MAX_FILES + 1, projects.MIN_TOTAL)
+        configure(self.a, self.b, 3, 2 * projects.MIN_TOTAL)
+        configure(self.b, self.a, 1, projects.MIN_TOTAL)
+
+        def sync():
+            return self.a.exchange_project(self.b.id, "syncProject", "quota", self.a.ticket(self.b.id, None))
+
+        with self.assertRaises(net.Rejected) as rejected:
+            sync()
+        self.assertEqual(rejected.exception.code, 413)
+        self.assertFalse((a / "b.txt").exists())
+        self.assertFalse((b / "a.txt").exists())
+        configure(self.b, self.a, 3, projects.MIN_TOTAL)
+        sync()
+        self.assertEqual((a / "b.txt").read_text(), "right")
+        self.assertEqual((b / "a.txt").read_text(), "left")
+        (a / "a.txt").write_bytes(b"a" * 600000)
+        (b / "b.txt").write_bytes(b"b" * 600000)
+        with self.assertRaises(net.Rejected) as rejected:
+            sync()
+        self.assertEqual(rejected.exception.code, 413)
+        self.assertEqual((a / "b.txt").read_text(), "right")
+        self.assertEqual((b / "a.txt").read_text(), "left")
+        configure(self.b, self.a, 1200, 3 * 1024 ** 3)
+        self.assertEqual(self.b.state()["devices"][0]["sharedProjects"][0]["limits"]["files"], 1200)
+        restarted = link.Link(self.b.directory, lambda: {}, address=self.b.address, port=self.port,
+                              interfaces=self.b.interfaces)
+        self.addCleanup(restarted.stop)
+        self.assertEqual(restarted.state()["devices"][0]["sharedProjects"][0]["limits"],
+                         {"files": 1200, "totalBytes": 3 * 1024 ** 3})
+
+    def test_direct_project_writes_cannot_bypass_receiver_limits(self):
+        self.pair()
+        root = self.root / "receiver-quota"
+        root.mkdir()
+        (root / "first.txt").write_bytes(b"a" * (projects.MIN_TOTAL - 4))
+        self.b.local("allow", self.a.id, "projects")
+        with patch.object(link.core, "DATA", self.root / "direct-registry"):
+            self.b.local("shareProject", self.a.id, json.dumps({"project": "quota", "path": str(root),
+                "limits": {"files": 2, "totalBytes": projects.MIN_TOTAL}}))
+        offered = {"files": projects.HARD_MAX_FILES, "totalBytes": projects.HARD_MAX_TOTAL}
+        manifest = self.a.request(self.b.id, "POST", "/v1/projects/manifest", json.dumps({"project": "quota", "limits": offered}).encode())
+        self.assertEqual(manifest["limits"], {"files": 2, "totalBytes": projects.MIN_TOTAL})
+
+        def write(name, payload):
+            entry = {"digest": sha256(payload).hexdigest(), "size": len(payload), "executable": False}
+            return self.a.request(self.b.id, "POST", "/v1/projects/write", payload, headers={
+                "X-Niebla-Project": "quota", "X-Niebla-Relative": name, "X-Niebla-Previous": "null",
+                "X-Niebla-Entry": json.dumps(entry), "X-Niebla-Limits": json.dumps(offered)})
+
+        with self.assertRaises(net.Rejected) as rejected:
+            write("oversize.txt", b"12345")
+        self.assertEqual(rejected.exception.code, 413)
+        self.assertFalse((root / "oversize.txt").exists())
+        write("second.txt", b"1234")
+        with self.assertRaises(net.Rejected) as rejected:
+            write("too-many.txt", b"")
+        self.assertEqual(rejected.exception.code, 413)
+        self.assertFalse((root / "too-many.txt").exists())
+        self.b.local("projectLimits", self.a.id, json.dumps({"project": "quota", "limits": {
+            "files": 3, "totalBytes": 2 * projects.MIN_TOTAL}}))
+        with self.assertRaises(net.Rejected) as rejected:
+            self.a.request(self.b.id, "POST", "/v1/projects/write", b"bad", headers={
+                "X-Niebla-Project": "quota", "X-Niebla-Relative": "new-dir/invalid.txt", "X-Niebla-Previous": "null",
+                "X-Niebla-Entry": json.dumps({"digest": sha256(b"yes").hexdigest(), "size": 3, "executable": False}),
+                "X-Niebla-Limits": json.dumps(offered)})
+        self.assertEqual(rejected.exception.code, 409)
+        self.assertFalse((root / "new-dir").exists())
 
     def test_wake_info_is_authorized_and_persists_for_offline_peer(self):
         self.pair()

@@ -343,7 +343,9 @@ class Link:
                     "settingsCategories": saved.get("settings", {}).get("categories", []) if saved else [],
                     "settingsAuto": saved.get("settings", {}).get("automatic", False) if saved else False,
                     "settingsConflicts": conflicts.get(peer, {}) if saved else {},
-                    "sharedProjects": [{"name": name, "path": path} for name, path in saved.get("projects", {}).items()] if saved else [],
+                    "sharedProjects": [{"name": name, "path": path,
+                                        "limits": saved.get("projectLimits", {}).get(name, project_sync.DEFAULT_LIMITS)}
+                                       for name, path in saved.get("projects", {}).items()] if saved else [],
                     "projectConflicts": project_conflicts.get(peer, {}) if saved else {},
                     "canWake": bool(saved.get("wake")) if saved else False,
                 })
@@ -404,23 +406,43 @@ class Link:
                     raise ValueError("Proyecto inválido.")
                 alias = project_sync.alias_name(data.get("project"))
                 root = project_sync.project_root(data.get("path"))
+                new_limits = project_sync.validate_limits(data["limits"]) if "limits" in data else None
             else:
                 alias, root = project_sync.alias_name(value), None
+                new_limits = None
             with self.lock:
                 saved = self.require(peer)
                 mappings = dict(saved.get("projects", {}))
+                limits = dict(saved.get("projectLimits", {}))
                 previous = mappings.get(alias)
                 if root is None:
                     mappings.pop(alias, None)
+                    limits.pop(alias, None)
                 else:
                     if len(mappings) >= 20 and alias not in mappings:
                         raise ValueError("Se alcanzó el límite de proyectos compartidos.")
                     project_sync.register(root)
                     mappings[alias] = str(root)
-                self.update_peers(self.peers | {peer: saved | {"projects": mappings}})
+                    if new_limits is not None:
+                        limits[alias] = new_limits
+                self.update_peers(self.peers | {peer: saved | {"projects": mappings, "projectLimits": limits}})
                 self.permissions[peer]["projects"] = object()
             if previous != mappings.get(alias):
                 self.projects.forget(peer, alias)
+            return
+        if action == "projectLimits":
+            data = json.loads(value)
+            if not isinstance(data, dict):
+                raise ValueError("Límites de proyecto inválidos.")
+            alias = project_sync.alias_name(data.get("project"))
+            limits = project_sync.validate_limits(data.get("limits"))
+            with self.lock:
+                saved = self.require(peer)
+                if alias not in saved.get("projects", {}):
+                    raise ValueError("Proyecto no compartido.")
+                updated = saved.get("projectLimits", {}) | {alias: limits}
+                self.update_peers(self.peers | {peer: saved | {"projectLimits": updated}})
+                self.permissions[peer]["projects"] = object()
             return
         if action in ("allow", "revoke"):
             if value not in CAPABILITIES:
@@ -552,6 +574,13 @@ class Link:
             raise net.Rejected(409, "La ubicación del proyecto cambió.")
         return root
 
+    def project_limits(self, peer, alias, ticket):
+        with self.lock:
+            saved = self.require(peer, "projects", ticket)
+            if alias not in saved.get("projects", {}):
+                raise net.Rejected(403, "El proyecto no está compartido con este equipo.")
+            return project_sync.validate_limits(saved.get("projectLimits", {}).get(alias, project_sync.DEFAULT_LIMITS))
+
     def exchange_project(self, peer, action, value, identity_ticket):
         with self.lock:
             self.require(peer, ticket=identity_ticket)
@@ -567,6 +596,7 @@ class Link:
                     project_sync.validate_entry(spec[side])
         alias = project_sync.alias_name(spec.get("project") if spec is not None else value)
         root = self.project_root(peer, alias, ticket)
+        limits = self.project_limits(peer, alias, ticket)
 
         def authorize():
             self.project_root(peer, alias, ticket, root)
@@ -574,21 +604,23 @@ class Link:
         def request(path, data):
             authorize()
             return self.request(peer, "POST", path, json.dumps(data, ensure_ascii=False).encode(),
-                                ticket=identity_ticket, deadline=time.monotonic() + TRANSFER_TIMEOUT, response_timeout=60)
+                                ticket=identity_ticket, deadline=time.monotonic() + TRANSFER_TIMEOUT, response_timeout=60,
+                                response_limit=project_sync.PROJECT_JSON_LIMIT)
 
-        def download(name, expected, target):
+        def download(name, expected, target, effective):
             authorize()
-            data = {"project": alias, "path": name, "entry": expected}
+            data = {"project": alias, "path": name, "entry": expected, "limits": effective}
             self.request(peer, "POST", "/v1/projects/read", json.dumps(data, ensure_ascii=False).encode(),
                          ticket=identity_ticket, deadline=time.monotonic() + TRANSFER_TIMEOUT,
                          download=(target, expected["size"], authorize), response_timeout=60)
 
-        def upload(name, previous, entry, staged, preserve):
+        def upload(name, previous, entry, staged, preserve, effective):
             authorize()
             deadline = time.monotonic() + TRANSFER_TIMEOUT
             headers = {"Content-Length": str(entry["size"]), "X-Niebla-Project": quote(alias, safe=""),
                        "X-Niebla-Relative": quote(name, safe=""), "X-Niebla-Previous": json.dumps(previous),
-                       "X-Niebla-Entry": json.dumps(entry), "X-Niebla-Preserve": "true" if preserve else "false"}
+                       "X-Niebla-Entry": json.dumps(entry), "X-Niebla-Preserve": "true" if preserve else "false",
+                       "X-Niebla-Limits": json.dumps(effective)}
             self.request(peer, "POST", "/v1/projects/write", staged.chunks(deadline), headers,
                          ticket=identity_ticket, deadline=deadline, response_timeout=60)
 
@@ -596,7 +628,7 @@ class Link:
             request("/v1/projects/open", {"project": alias})
             return f"Proyecto abierto en el otro equipo: {alias}."
         updated, conflicts, excluded = self.projects.synchronize(peer, alias, root, request, download, upload,
-                                                                authorize, spec)
+                                                                authorize, spec, limits)
         return f"Proyecto {alias}: {updated} archivos sincronizados, {conflicts} conflictos y {excluded} exclusiones."
 
     def work(self, action, peer, value, ticket):
@@ -657,7 +689,7 @@ class Link:
                 self.events[peer] = message
 
     def request(self, peer, method, path, body=None, headers=None, ticket=None, *, deadline=None, download=None,
-                response_timeout=net.TIMEOUT):
+                response_timeout=net.TIMEOUT, response_limit=net.MAX_JSON):
         if deadline is None:
             deadline = time.monotonic() + net.TIMEOUT
         with self.lock:
@@ -698,14 +730,16 @@ class Link:
                         target.write(chunk)
                         remaining -= len(chunk)
                     return {}
-                raw = response.read(net.MAX_JSON + 1)
+                raw = response.read(response_limit + 1)
             net.time_remaining(deadline)
-            if len(raw) > net.MAX_JSON:
+            if len(raw) > response_limit:
                 raise ValueError("Respuesta demasiado grande.")
             value = json.loads(raw)
             if not isinstance(value, dict):
                 raise ValueError("Respuesta inválida.")
             if response.status != 200:
+                if response.status == 413:
+                    raise net.Rejected(413, "La operación supera los límites autorizados de tamaño o cantidad de archivos.")
                 raise net.Rejected(response.status, "La operación fue rechazada por el equipo receptor." if
                                    response.status != 403 else "El equipo receptor no ha autorizado esta capacidad.")
             return value
@@ -804,29 +838,35 @@ class Link:
             item = project_sync.validate_entry(json.loads(request.headers.get("X-Niebla-Entry", "null")))
             if previous is not None:
                 project_sync.validate_entry(previous)
-            size = request.length(net.MAX_FILE)
-            if size != item["size"]:
-                raise ValueError("Longitud de archivo inválida.")
+            offered = json.loads(request.headers.get("X-Niebla-Limits", "null"))
         else:
-            data = request.json_body()
+            data = request.json_body(project_sync.PROJECT_JSON_LIMIT if action == "ack" else net.MAX_JSON)
             if not isinstance(data, dict):
                 raise ValueError("Proyecto inválido.")
             alias = data.get("project")
+            offered = data.get("limits")
         root = self.project_root(peer, alias, ticket)
+        limits = project_sync.negotiated_limits(self.project_limits(peer, alias, ticket), offered)
 
         def authorize():
             self.project_root(peer, alias, ticket, root)
 
         if action == "write":
-            self.projects.install(root, name, previous, item,
-                                  lambda target: self.copy_file(request.rfile, target, size, peer, "projects", ticket),
-                                  authorize, preserve=request.headers.get("X-Niebla-Preserve") == "true")
+            def receive(target):
+                size = request.length(net.MAX_FILE)
+                if size != item["size"]:
+                    raise ValueError("Longitud de archivo inválida.")
+                self.copy_file(request.rfile, target, size, peer, "projects", ticket)
+
+            self.projects.install(root, name, previous, item, receive, authorize,
+                                  preserve=request.headers.get("X-Niebla-Preserve") == "true", limits=limits)
         elif action == "manifest":
-            return project_sync.manifest(root, authorize)
+            return project_sync.manifest(root, authorize, limits)
         elif action == "read":
+            project_sync.check_capacity(root, data.get("path"), None, authorize, limits)
             return self.projects.stage(root, data.get("path"), data.get("entry"), authorize)
         elif action == "ack":
-            entries = project_sync.validate_manifest({"files": data.get("files")})
+            entries = project_sync.validate_manifest({"files": data.get("files")}, limits)
             for name, item in entries.items():
                 if project_sync.entry(root, name, authorize) != item:
                     raise net.Rejected(409, "El proyecto cambió antes de confirmar la sincronización.")

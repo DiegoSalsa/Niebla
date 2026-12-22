@@ -349,6 +349,19 @@ ColumnLayout {
                         Layout.fillWidth: true
                         C.Label { text: projectRow.modelData.name; textFormat: Text.PlainText; font.weight: Font.DemiBold }
                         C.Label { Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: projectRow.modelData.path }
+                        SettingRow {
+                            title: qsTr("Límites de sincronización")
+                            detail: (projectRow.modelData.limits?.files || 1000) + qsTr(" archivos · ")
+                                    + Math.round((projectRow.modelData.limits?.totalBytes || 2147483648) / 1048576) + " MiB"
+                            action: qsTr("Editar")
+                            onActivated: {
+                                projectLimits.peer = link.selectedId;
+                                projectLimits.project = projectRow.modelData.name;
+                                projectFiles.value = projectRow.modelData.limits?.files || 1000;
+                                projectMiB.value = Math.round((projectRow.modelData.limits?.totalBytes || 2147483648) / 1048576);
+                                projectLimits.open();
+                            }
+                        }
                         RowLayout {
                             Layout.fillWidth: true
                             C.Button {
@@ -496,6 +509,30 @@ ColumnLayout {
         id: projectFolder
         title: qsTr("Seleccionar carpeta de proyecto")
         onAccepted: shareProject.choose(link.settings.localPath(selectedFolder))
+    }
+    C.Dialog {
+        id: projectLimits
+        property string peer
+        property string project
+        parent: C.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(460, parent.width - 36)
+        modal: true
+        title: qsTr("Límites del proyecto")
+        standardButtons: C.Dialog.Ok | C.Dialog.Cancel
+        onAccepted: link.act("projectLimits", peer, JSON.stringify({project: project,
+            limits: {files: projectFiles.value, totalBytes: projectMiB.value * 1048576}}))
+        ColumnLayout {
+            anchors.fill: parent
+            C.Label { Layout.fillWidth: true; text: qsTr("Cantidad máxima de archivos") }
+            C.SpinBox { id: projectFiles; Layout.fillWidth: true; from: 1; to: 5000; value: 1000; editable: true }
+            C.Label { Layout.fillWidth: true; text: qsTr("Tamaño total máximo (MiB)") }
+            C.SpinBox { id: projectMiB; Layout.fillWidth: true; from: 1; to: 8192; value: 2048; editable: true }
+            C.Label {
+                Layout.fillWidth: true; wrapMode: Text.Wrap
+                text: qsTr("La sincronización respeta el límite menor de ambos equipos. Cada archivo admite hasta 512 MiB.")
+            }
+        }
     }
     C.Dialog {
         id: projectConflict
