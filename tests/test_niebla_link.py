@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 from threading import Event
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
 
 import niebla_link as link
 import niebla_link_discovery as discovery
+import niebla_link_projects as projects
 import niebla_link_settings as settings_sync
 import niebla_link_transport as net
 
@@ -252,6 +254,61 @@ class LinkTest(unittest.TestCase):
         self.assertFalse(self.b.terminals.sessions)
         with self.assertRaises(net.Rejected):
             call("exchange", data)
+
+    def test_project_continuity_preserves_conflicts_and_never_deletes(self):
+        self.pair()
+        a, b = self.root / "project-a", self.root / "project-b"
+        for root in (a, b):
+            root.mkdir()
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            (root / ".gitignore").write_text("ignored.txt\n")
+            (root / "equal.txt").write_text("base\n")
+        large = b"Niebla working source file\n" * 40000
+        (a / "source.txt").write_bytes(large)
+        (b / "other.txt").write_text("otro\n")
+        (a / "different.txt").write_text("edicion local\n")
+        (b / "different.txt").write_text("edicion remota\n")
+        (a / ".env").write_text("password=example\n")
+        (a / "ignored.txt").write_text("ignored\n")
+        (a / "credential.txt").write_text("password=example\n")
+        (a / "symlink.txt").symlink_to(b / "other.txt")
+        with patch.object(link.core, "DATA", self.root / "registry"):
+            for local, remote, root in ((self.a, self.b, a), (self.b, self.a, b)):
+                local.local("allow", remote.id, "projects")
+                local.local("shareProject", remote.id, json.dumps({"project": "work", "path": str(root)}))
+
+        def sync(action="syncProject", value="work"):
+            return self.a.exchange_project(self.b.id, action, value, self.a.ticket(self.b.id, None))
+
+        sync()
+        self.assertEqual((b / "source.txt").read_bytes(), large)
+        self.assertEqual((a / "other.txt").read_text(), "otro\n")
+        self.assertEqual((b / "different.txt").read_text(), "edicion remota\n")
+        for name in (".env", "ignored.txt", "credential.txt", "symlink.txt"):
+            self.assertFalse((b / name).exists())
+        self.assertIn("different.txt", self.a.projects.view()[self.b.id]["work"])
+        sync("resolveProject", json.dumps({"project": "work", "path": "different.txt", "choice": "local"}))
+        self.assertEqual((b / "different.txt").read_text(), "edicion local\n")
+        self.assertEqual(len(list((self.b.directory / "project-conflicts").iterdir())), 1)
+        (a / "equal.txt").write_text("cambio A\n")
+        (b / "equal.txt").write_text("cambio B\n")
+        (a / "source.txt").unlink()
+        sync()
+        self.assertEqual((b / "source.txt").read_bytes(), large)
+        self.assertFalse((a / "source.txt").exists())
+        conflicts = self.a.projects.view()[self.b.id]["work"]
+        self.assertIn("equal.txt", conflicts)
+        self.assertIn("source.txt", conflicts)
+        sync("resolveProject", json.dumps({"project": "work", "path": "source.txt", "choice": "remote"}))
+        self.assertEqual((a / "source.txt").read_bytes(), large)
+        with patch.object(link.core, "spawn") as spawn:
+            sync("openProject")
+            self.assertEqual(spawn.call_args.args[-2:], ("--continuity", str(b)))
+        with self.assertRaises(ValueError):
+            projects.path_in(a, "../other.txt")
+        self.b.local("revoke", self.a.id, "projects")
+        with self.assertRaises(net.Rejected):
+            sync()
 
 
 if __name__ == "__main__":

@@ -123,6 +123,16 @@ def start(argv):
     subprocess.Popen(argv, cwd=HOME, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def open_editor(path):
+    editor = HOME / ".local/bin/code"
+    if editor.is_file() and os.access(editor, os.X_OK):
+        start([str(editor), "--new-window", str(path)])
+    elif shutil.which("code"):
+        start(["code", "--new-window", str(path)])
+    else:
+        start(["dolphin", str(path)])
+
+
 def launch():
     known = projects()
     if len(sys.argv) > 2:
@@ -144,7 +154,7 @@ def launch():
         options.extend([str(index), f"Ejecutar {label} en Konsole"])
     action = dialog("--menu", f"{project.name} · Git y terminal local", *options)
     if action in ("editor", "sesion"):
-        start([str(HOME / ".local/bin/code"), "--new-window", path])
+        open_editor(path)
     if action == "sesion":
         start(["konsole", "--separate", "--profile", "Niebla · Crepúsculo", "--workdir", path])
     if action.isdigit() and int(action) < len(candidates):
@@ -169,6 +179,12 @@ def launch():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--continuity"] and len(sys.argv) == 3:
+        root = Path(sys.argv[2])
+        if root.is_absolute() and root.is_dir():
+            open_editor(root)
+            sys.exit(0)
+        sys.exit(2)
     if sys.argv[1:3] == ["run", "--report"]:
         sys.exit(report_progress(sys.argv[3]) if len(sys.argv) == 4 else 2)
     sys.exit(tracked(sys.argv[2:]) if sys.argv[1:2] == ["run"] else launch())

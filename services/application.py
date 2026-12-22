@@ -83,6 +83,10 @@ class Settings(QObject):
     def localPath(self, url):
         return url.toLocalFile()
 
+    @Slot(result="QVariantList")
+    def linkProjects(self):
+        return [str(path) for path in core.project_paths()]
+
     @Slot(result=str)
     def active_profile(self):
         return core.current_profile()

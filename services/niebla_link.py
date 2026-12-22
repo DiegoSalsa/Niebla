@@ -23,6 +23,7 @@ from gi.repository import Gio, GLib, GLibUnix
 
 import niebla_core as core
 import niebla_link_discovery as discovery
+import niebla_link_projects as project_sync
 import niebla_link_settings as settings_sync
 import niebla_link_terminal as terminal
 import niebla_link_transport as net
@@ -31,7 +32,7 @@ from niebla_privacy import CREDENTIAL, deny_text
 NAME = "org.niebla.Link"
 PATH = "/org/niebla/Link"
 PROPERTIES = "org.freedesktop.DBus.Properties"
-CAPABILITIES = {"clipboard", "files", "metrics", "settings", "terminal"}
+CAPABILITIES = {"clipboard", "files", "metrics", "settings", "terminal", "projects"}
 SENSOR_SERVICE = "org.kde.ksystemstats1"
 SENSOR_PATH = "/org/kde/ksystemstats1"
 SENSORS = {"cpu/all/usage": "cpu", "memory/physical/usedPercent": "ram", "gpu/all/usage": "gpu"}
@@ -190,6 +191,7 @@ class Link:
         self.settings = settings_sync.SettingsSync(directory)
         self.settings_due = {}
         self.terminals = terminal.Terminals()
+        self.projects = project_sync.Projects(directory)
         self.server_tls = self.trust(self.peers)
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="link-client")
         self.terminal_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="link-terminal")
@@ -311,6 +313,7 @@ class Link:
 
     def state(self):
         conflicts = self.settings.view()
+        project_conflicts = self.projects.view()
         with self.lock:
             now = time.monotonic()
             devices = []
@@ -328,11 +331,14 @@ class Link:
                     "status": status if endpoints and now - stamp < 14 else "",
                     "metrics": readings if endpoints and now - sampled < 14 else {},
                     "hasText": peer in self.texts,
-                    "busy": any((action, peer) in self.jobs for action in ("pair", "sendText", "sendFile", "syncSettings", "resolveSettings")),
+                    "busy": any((action, peer) in self.jobs for action in ("pair", "sendText", "sendFile", "syncSettings", "resolveSettings",
+                                                                          "syncProject", "resolveProject", "openProject")),
                     "event": self.events.get(peer, ""),
                     "settingsCategories": saved.get("settings", {}).get("categories", []) if saved else [],
                     "settingsAuto": saved.get("settings", {}).get("automatic", False) if saved else False,
                     "settingsConflicts": conflicts.get(peer, {}) if saved else {},
+                    "sharedProjects": [{"name": name, "path": path} for name, path in saved.get("projects", {}).items()] if saved else [],
+                    "projectConflicts": project_conflicts.get(peer, {}) if saved else {},
                 })
             return {"id": self.id, "devices": devices, "discovery": len(self.avahi) == 2, "error": self.error}
 
@@ -382,6 +388,32 @@ class Link:
                     cache.pop(peer, None)
             self.settings.forget(peer)
             self.terminals.close_peer(peer)
+            self.projects.forget(peer)
+            return
+        if action in ("shareProject", "unshareProject"):
+            if action == "shareProject":
+                data = json.loads(value)
+                if not isinstance(data, dict):
+                    raise ValueError("Proyecto inválido.")
+                alias = project_sync.alias_name(data.get("project"))
+                root = project_sync.project_root(data.get("path"))
+            else:
+                alias, root = project_sync.alias_name(value), None
+            with self.lock:
+                saved = self.require(peer)
+                mappings = dict(saved.get("projects", {}))
+                previous = mappings.get(alias)
+                if root is None:
+                    mappings.pop(alias, None)
+                else:
+                    if len(mappings) >= 20 and alias not in mappings:
+                        raise ValueError("Se alcanzó el límite de proyectos compartidos.")
+                    project_sync.register(root)
+                    mappings[alias] = str(root)
+                self.update_peers(self.peers | {peer: saved | {"projects": mappings}})
+                self.permissions[peer]["projects"] = object()
+            if previous != mappings.get(alias):
+                self.projects.forget(peer, alias)
             return
         if action in ("allow", "revoke"):
             if value not in CAPABILITIES:
@@ -417,7 +449,8 @@ class Link:
                 self.permissions[peer]["settings"] = object()
                 self.settings_due.pop(peer, None)
                 return
-            if action not in {"pair", "monitor", "sendText", "sendFile", "syncSettings", "resolveSettings"}:
+            if action not in {"pair", "monitor", "sendText", "sendFile", "syncSettings", "resolveSettings",
+                              "syncProject", "resolveProject", "openProject"}:
                 raise ValueError("Operación inválida.")
             if action != "pair":
                 self.require(peer)
@@ -427,6 +460,9 @@ class Link:
             if action in ("syncSettings", "resolveSettings") and any(
                     (name, peer) in self.jobs for name in ("syncSettings", "resolveSettings")):
                 raise ValueError("Ya hay una sincronización de ajustes en curso.")
+            if action in ("syncProject", "resolveProject", "openProject") and any(
+                    (name, peer) in self.jobs for name in ("syncProject", "resolveProject", "openProject")):
+                raise ValueError("Ya hay una operación de proyectos en curso.")
             if job in self.jobs or len(self.jobs) >= (2 if action == "monitor" else 6):
                 raise ValueError("Hay otras operaciones en curso.")
             self.jobs.add(job)
@@ -485,6 +521,61 @@ class Link:
             ticket = self.ticket(peer, None)
         return self.request(peer, "POST", f"/v1/terminal/{action}", value.encode(), ticket=ticket)
 
+    def project_root(self, peer, alias, ticket, expected=None):
+        project_sync.alias_name(alias)
+        with self.lock:
+            saved = self.require(peer, "projects", ticket)
+            location = saved.get("projects", {}).get(alias)
+        if location is None or (expected is not None and str(expected) != location):
+            raise net.Rejected(403, "El proyecto no está compartido con este equipo.")
+        root = project_sync.project_root(location)
+        if str(root) != location:
+            raise net.Rejected(409, "La ubicación del proyecto cambió.")
+        return root
+
+    def exchange_project(self, peer, action, value, identity_ticket):
+        with self.lock:
+            self.require(peer, ticket=identity_ticket)
+            ticket = self.ticket(peer, "projects")
+        spec = json.loads(value) if action == "resolveProject" else None
+        if action == "resolveProject":
+            if not isinstance(spec, dict) or spec.get("choice") not in ("local", "remote"):
+                raise ValueError("Resolución de proyecto inválida.")
+            project_sync.relative_path(spec.get("path"))
+        alias = project_sync.alias_name(spec.get("project") if spec is not None else value)
+        root = self.project_root(peer, alias, ticket)
+
+        def authorize():
+            self.project_root(peer, alias, ticket, root)
+
+        def request(path, data):
+            authorize()
+            return self.request(peer, "POST", path, json.dumps(data, ensure_ascii=False).encode(),
+                                ticket=identity_ticket, deadline=time.monotonic() + TRANSFER_TIMEOUT)
+
+        def download(name, expected, target):
+            authorize()
+            data = {"project": alias, "path": name, "entry": expected}
+            self.request(peer, "POST", "/v1/projects/read", json.dumps(data, ensure_ascii=False).encode(),
+                         ticket=identity_ticket, deadline=time.monotonic() + TRANSFER_TIMEOUT,
+                         download=(target, expected["size"], authorize))
+
+        def upload(name, previous, entry, staged, preserve):
+            authorize()
+            deadline = time.monotonic() + TRANSFER_TIMEOUT
+            headers = {"Content-Length": str(entry["size"]), "X-Niebla-Project": quote(alias, safe=""),
+                       "X-Niebla-Relative": quote(name, safe=""), "X-Niebla-Previous": json.dumps(previous),
+                       "X-Niebla-Entry": json.dumps(entry), "X-Niebla-Preserve": "true" if preserve else "false"}
+            self.request(peer, "POST", "/v1/projects/write", staged.chunks(deadline), headers,
+                         ticket=identity_ticket, deadline=deadline)
+
+        if action == "openProject":
+            request("/v1/projects/open", {"project": alias})
+            return f"Proyecto abierto en el otro equipo: {alias}."
+        updated, conflicts, excluded = self.projects.synchronize(peer, alias, root, request, download, upload,
+                                                                authorize, spec)
+        return f"Proyecto {alias}: {updated} archivos sincronizados, {conflicts} conflictos y {excluded} exclusiones."
+
     def work(self, action, peer, value, ticket):
         try:
             if action == "pair":
@@ -515,6 +606,8 @@ class Link:
                 message = "Texto entregado."
             elif action in ("syncSettings", "resolveSettings"):
                 message = self.exchange_settings(peer, value, action == "resolveSettings", ticket)
+            elif action in ("syncProject", "resolveProject", "openProject"):
+                message = self.exchange_project(peer, action, value, ticket)
             else:
                 self.send_file(peer, value, ticket)
                 message = "Archivo entregado."
@@ -533,7 +626,7 @@ class Link:
             if peer in self.peers or action == "pair":
                 self.events[peer] = message
 
-    def request(self, peer, method, path, body=None, headers=None, ticket=None, *, deadline=None):
+    def request(self, peer, method, path, body=None, headers=None, ticket=None, *, deadline=None, download=None):
         if deadline is None:
             deadline = time.monotonic() + net.TIMEOUT
         with self.lock:
@@ -556,6 +649,20 @@ class Link:
                 self.require(peer, ticket=ticket)
             connection.request(method, path, body=body, headers=headers or {})
             with connection.getresponse() as response:
+                if download is not None and response.status == 200:
+                    target, size, authorize = download
+                    if not 0 <= size <= net.MAX_FILE or response.getheader("Content-Length") != str(size):
+                        raise ValueError("Longitud de archivo remoto inválida.")
+                    remaining = size
+                    while remaining:
+                        authorize()
+                        net.time_remaining(deadline)
+                        chunk = response.read(min(CHUNK, remaining))
+                        if not chunk:
+                            raise ValueError("Archivo remoto incompleto.")
+                        target.write(chunk)
+                        remaining -= len(chunk)
+                    return {}
                 raw = response.read(net.MAX_JSON + 1)
             net.time_remaining(deadline)
             if len(raw) > net.MAX_JSON:
@@ -649,6 +756,48 @@ class Link:
                 self.active_files.pop(token, None)
         return {}
 
+    def remote_project(self, request, peer, ticket):
+        action = request.path.rsplit("/", 1)[1]
+        if action == "write":
+            alias = unquote(request.headers.get("X-Niebla-Project", ""), errors="strict")
+            name = unquote(request.headers.get("X-Niebla-Relative", ""), errors="strict")
+            previous = json.loads(request.headers.get("X-Niebla-Previous", "null"))
+            item = project_sync.validate_entry(json.loads(request.headers.get("X-Niebla-Entry", "null")))
+            if previous is not None:
+                project_sync.validate_entry(previous)
+            size = request.length(net.MAX_FILE)
+            if size != item["size"]:
+                raise ValueError("Longitud de archivo inválida.")
+        else:
+            data = request.json_body()
+            if not isinstance(data, dict):
+                raise ValueError("Proyecto inválido.")
+            alias = data.get("project")
+        root = self.project_root(peer, alias, ticket)
+
+        def authorize():
+            self.project_root(peer, alias, ticket, root)
+
+        if action == "write":
+            self.projects.install(root, name, previous, item,
+                                  lambda target: self.copy_file(request.rfile, target, size, peer, "projects", ticket),
+                                  authorize, preserve=request.headers.get("X-Niebla-Preserve") == "true")
+        elif action == "manifest":
+            return project_sync.manifest(root, authorize)
+        elif action == "read":
+            return self.projects.stage(root, data.get("path"), data.get("entry"), authorize)
+        elif action == "ack":
+            entries = project_sync.validate_manifest({"files": data.get("files")})
+            for name, item in entries.items():
+                if project_sync.entry(root, name, authorize) != item:
+                    raise net.Rejected(409, "El proyecto cambió antes de confirmar la sincronización.")
+            authorize()
+            self.projects.remember(peer, alias, entries, authorize)
+        elif action == "open":
+            authorize()
+            core.spawn(str(core.HOME / ".local/bin/niebla-projects"), "--continuity", str(root))
+        return {}
+
     def remote(self, request, peer, method):
         actions = {("GET", "/v1/status"): None, ("GET", "/v1/metrics"): "metrics",
                    ("GET", "/v1/clipboard"): "clipboard", ("POST", "/v1/clipboard"): "clipboard",
@@ -656,6 +805,7 @@ class Link:
                    ("POST", "/v1/file"): "files", ("GET", "/v1/settings"): "settings",
                    ("POST", "/v1/settings"): "settings"}
         actions.update({("POST", f"/v1/terminal/{action}"): "terminal" for action in terminal.ACTIONS})
+        actions.update({("POST", f"/v1/projects/{action}"): "projects" for action in ("manifest", "read", "write", "ack", "open")})
         try:
             cap = actions[(method, request.path)]
         except KeyError:
@@ -673,6 +823,11 @@ class Link:
                     self.require(peer, "terminal", ticket)
 
             return self.terminals.handle(peer, request.path.rsplit("/", 1)[1], request.json_body(), ticket, authorize)
+        if cap == "projects":
+            try:
+                return self.remote_project(request, peer, ticket)
+            except subprocess.SubprocessError as error:
+                raise net.Rejected(409, "No se pudo leer el proyecto compartido.") from error
         if cap == "settings":
             if method == "GET":
                 values = self.settings.snapshot(categories)

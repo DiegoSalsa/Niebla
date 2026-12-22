@@ -197,7 +197,8 @@ ColumnLayout {
                     { key: "files", name: qsTr("Enviarme archivos") },
                     { key: "metrics", name: qsTr("Consultar mi CPU, RAM y GPU") },
                     { key: "settings", name: qsTr("Sincronizar mis ajustes de Niebla") },
-                    { key: "terminal", name: qsTr("Abrir una terminal de mi usuario") }
+                    { key: "terminal", name: qsTr("Abrir una terminal de mi usuario") },
+                    { key: "projects", name: qsTr("Continuar mis proyectos compartidos") }
                 ]
                 SettingRow {
                     required property var modelData
@@ -302,6 +303,69 @@ ColumnLayout {
                     }
                 }
             }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: link.selected?.paired === true && (link.selected?.allowed || []).includes("projects")
+                C.Label { text: qsTr("Continuidad de proyectos"); font.weight: Font.DemiBold }
+                C.Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Asocia las carpetas correspondientes con el mismo nombre en ambos equipos. La sincronización se inicia manualmente.")
+                }
+                C.Button {
+                    text: qsTr("Compartir proyecto")
+                    onClicked: {
+                        shareProject.peer = link.selectedId;
+                        shareProject.folder = "";
+                        projectAlias.clear();
+                        shareProject.paths = link.settings.linkProjects();
+                        shareProject.open();
+                    }
+                }
+                Repeater {
+                    model: link.selected?.sharedProjects || []
+                    ColumnLayout {
+                        id: projectRow
+                        required property var modelData
+                        Layout.fillWidth: true
+                        C.Label { text: projectRow.modelData.name; textFormat: Text.PlainText; font.weight: Font.DemiBold }
+                        C.Label { Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: projectRow.modelData.path }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            C.Button {
+                                text: qsTr("Sincronizar")
+                                enabled: link.selected?.status === "online" && !link.selected.busy
+                                onClicked: link.act("syncProject", link.selectedId, projectRow.modelData.name)
+                            }
+                            C.Button {
+                                text: qsTr("Abrir allí")
+                                enabled: link.selected?.status === "online" && !link.selected.busy
+                                onClicked: link.act("openProject", link.selectedId, projectRow.modelData.name)
+                            }
+                            C.Button {
+                                text: qsTr("Dejar de compartir")
+                                onClicked: link.act("unshareProject", link.selectedId, projectRow.modelData.name)
+                            }
+                        }
+                        Repeater {
+                            model: Object.keys(link.selected?.projectConflicts?.[projectRow.modelData.name] || {})
+                            SettingRow {
+                                required property string modelData
+                                title: modelData
+                                detail: qsTr("Versiones distintas o archivo ausente")
+                                action: qsTr("Resolver")
+                                onActivated: {
+                                    projectConflict.peer = link.selectedId;
+                                    projectConflict.project = projectRow.modelData.name;
+                                    projectConflict.file = modelData;
+                                    projectConflict.values = link.selected.projectConflicts[projectRow.modelData.name][modelData];
+                                    projectConflict.open();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             C.Label {
                 Layout.fillWidth: true
                 visible: !!text
@@ -339,6 +403,88 @@ ColumnLayout {
                     name: qsTr("GPU"); symbol: "video-display-symbolic"; tint: "#a9dbce"
                     value: link.reading("gpu")
                 }
+            }
+        }
+    }
+
+    C.Dialog {
+        id: shareProject
+        property string peer
+        property string folder
+        property var paths: []
+        function choose(path) {
+            folder = path;
+            if (!projectAlias.text.length) projectAlias.text = path.split("/").pop();
+        }
+        parent: C.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(520, parent.width - 36)
+        modal: true
+        title: qsTr("Compartir proyecto con este equipo")
+        standardButtons: C.Dialog.Ok | C.Dialog.Cancel
+        onAccepted: link.act("shareProject", peer, JSON.stringify({project: projectAlias.text.trim(), path: folder}))
+        ColumnLayout {
+            anchors.fill: parent
+            C.ComboBox {
+                Layout.fillWidth: true
+                model: shareProject.paths
+                currentIndex: -1
+                displayText: currentIndex < 0 ? qsTr("Selecciona un proyecto registrado") : currentText
+                onActivated: shareProject.choose(currentText)
+            }
+            C.Button { text: qsTr("Elegir otra carpeta…"); onClicked: projectFolder.open() }
+            C.Label { Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: shareProject.folder }
+            C.TextField { id: projectAlias; Layout.fillWidth: true; placeholderText: qsTr("Nombre común en ambos equipos") }
+            C.Label {
+                Layout.fillWidth: true; wrapMode: Text.Wrap
+                text: qsTr("El equipo autorizado podrá leer y actualizar archivos de esta carpeta. Los archivos conflictivos conservan una copia previa.")
+            }
+        }
+    }
+    FolderDialog {
+        id: projectFolder
+        title: qsTr("Seleccionar carpeta de proyecto")
+        onAccepted: shareProject.choose(link.settings.localPath(selectedFolder))
+    }
+    C.Dialog {
+        id: projectConflict
+        property string peer
+        property string project
+        property string file
+        property var values: ({})
+        parent: C.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(500, parent.width - 36)
+        modal: true
+        title: qsTr("Resolver archivo de proyecto")
+        function description(item) {
+            return item ? item.size + qsTr(" bytes · SHA-256 ") + item.digest.slice(0, 12) : qsTr("Archivo ausente");
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            C.Label { Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: projectConflict.file }
+            C.Label { text: qsTr("Este equipo: ") + projectConflict.description(projectConflict.values.local) }
+            C.Label { text: qsTr("Otro equipo: ") + projectConflict.description(projectConflict.values.remote) }
+            RowLayout {
+                C.Button {
+                    text: qsTr("Conservar este equipo")
+                    enabled: !!projectConflict.values.local
+                    onClicked: {
+                        link.act("resolveProject", projectConflict.peer, JSON.stringify({project: projectConflict.project,
+                            path: projectConflict.file, choice: "local"}));
+                        projectConflict.close();
+                    }
+                }
+                C.Button {
+                    text: qsTr("Usar el otro equipo")
+                    enabled: !!projectConflict.values.remote
+                    onClicked: {
+                        link.act("resolveProject", projectConflict.peer, JSON.stringify({project: projectConflict.project,
+                            path: projectConflict.file, choice: "remote"}));
+                        projectConflict.close();
+                    }
+                }
+                C.Button { text: qsTr("Cancelar"); onClicked: projectConflict.close() }
             }
         }
     }

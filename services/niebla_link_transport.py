@@ -213,6 +213,28 @@ class Server(ThreadingMixIn, HTTPServer):
             self.slots.release()
 
 
+class FileResponse:
+    """A staged file whose lifetime and authorization follow one HTTPS operation."""
+    def __init__(self, source, size, authorize, release):
+        self.source, self.size = source, size
+        self.authorize, self.release = authorize, release
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        try:
+            self.source.close()
+        finally:
+            self.release()
+
+    def chunks(self, deadline):
+        while chunk := self.source.read(65536):
+            self.authorize()
+            time_remaining(deadline)
+            yield chunk
+
+
 class Request(BaseHTTPRequestHandler):
     # One operation per connection, including authorization.
     protocol_version = "HTTP/1.0"
@@ -295,6 +317,19 @@ class Request(BaseHTTPRequestHandler):
             deadline.cancel()
 
     def respond(self, code, value):
+        if isinstance(value, FileResponse):
+            with value:
+                value.authorize()
+                self.send_response_only(code)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(value.size))
+                self.end_headers()
+                try:
+                    for chunk in value.chunks(monotonic() + 300):
+                        self.wfile.write(chunk)
+                except (OSError, ValueError):
+                    pass
+            return
         raw = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
         self.send_response_only(code)
         self.send_header("Content-Type", "application/json")
