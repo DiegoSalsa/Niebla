@@ -37,6 +37,12 @@ sudo ./boot/grub/manage.sh revert /var/backups/niebla/grub.RUTA_EXACTA
 
 La reversión comprueba la configuración guardada y si hubo modificaciones posteriores en GRUB o en el orden UEFI. También crea una copia del estado anterior a revertir. El menú UEFI del equipo mantiene las entradas originales de Fedora y Windows Boot Manager y permite elegir cualquiera ante un problema. Guarda tu trabajo antes de reiniciar y comprueba el tiempo de espera, el inicio de Fedora, el menú R y el arranque de Windows. En equipos con BitLocker, Microsoft puede solicitar la clave de recuperación si su política detecta cambios en la secuencia de arranque. [Documentación de BitLocker](https://learn.microsoft.com/en-us/windows/security/operating-system-security/data-protection/bitlocker/faq)
 
+### Si el selector solo aparece al elegir Fedora en el menú del firmware
+
+Comprueba el orden después de reiniciar con `efibootmgr`. Algunas placas gestionan además la prioridad de los discos desde su BIOS y pueden volver a poner Windows Boot Manager primero, aunque el instalador haya cambiado `BootOrder` correctamente.
+
+En MSI con Click BIOS 5 (por ejemplo, PRO H610M-G DDR4), entra en la BIOS con Supr (Delete) al encender, activa el modo avanzado con F7 si es necesario y abre **Settings → Boot**. En las prioridades fijas elige **UEFI Hard Disk**; en **UEFI Hard Disk Drive BBS Priorities**, selecciona **Fedora** como primera opción y conserva Windows Boot Manager como segunda. Guarda con F10. En el siguiente encendido, la placa debe ejecutar directamente el shim de Fedora y mostrar Niebla Boot. [Guía oficial de MSI](https://www.msi.com/support/technical_details/MB_Boot_Priority)
+
 ## Plymouth y Plasma Login Manager
 
 En Fedora 45 con Plasma Login Manager, prepara los recursos desde una sesión de usuario. El directorio debe ser privado y nuevo.

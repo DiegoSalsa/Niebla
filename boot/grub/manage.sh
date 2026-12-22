@@ -200,6 +200,7 @@ SETTINGS
     sha256sum "$defaults" "$cfg" "${hooks[@]}" > "$backup/applied.sha256"
     printf 'Niebla Boot aplicado. Respaldo: %s\n' "$backup"
     printf 'La prueba de arranque se completa al reiniciar y comprobar ambos sistemas.\n'
+    printf 'Si la placa recupera la prioridad de Windows, revisa las prioridades UEFI de discos en la BIOS (consulta docs/arranque.md).\n'
 }
 
 revert() {
@@ -207,13 +208,15 @@ revert() {
     [[ $from =~ ^/var/backups/niebla/grub\.[A-Za-z0-9]+$ && -f $from/applied.sha256 && -f $from/order ]] || fail 'Respaldo inválido o instalación no completada.'
     grub2-script-check "$from/grub.cfg"
     sha256sum -c "$from/applied.sha256" || fail 'GRUB cambió después de instalar; revisa los cambios antes de restaurar.'
-    [[ ${order^^} == "$(< "$from/applied-order")" ]] || fail 'El orden UEFI cambió después de instalar.'
+    original_order=$(< "$from/order")
+    applied_order=$(< "$from/applied-order")
+    # Algunos firmwares vuelven a establecer el orden anterior al reiniciar.
+    [[ ${order^^} == "${applied_order^^}" || ${order^^} == "${original_order^^}" ]] || fail 'El orden UEFI cambió después de instalar.'
     current=$(mktemp -d "$backup_root/grub-antes-de-revertir.XXXXXXXX")
     snapshot "$current"
     install -d -m 0700 "$current/hooks"
     cp -a "${hooks[@]}" "$current/hooks/"
     cp -a "$theme" "$current/theme"
-    original_order=$(< "$from/order")
     # Si falla la restauración, vuelve al estado que acabamos de guardar.
     revert_failed() {
         local rc=$?
@@ -231,7 +234,7 @@ revert() {
     restore_files "$from"
     rm -- "${hooks[@]}"
     mv -- "$theme" "$current/removed-theme"
-    efibootmgr -o "$original_order"
+    if [[ ${order^^} != "${original_order^^}" ]]; then efibootmgr -o "$original_order"; fi
     grub2-script-check "$cfg"
     [[ $(efibootmgr | sed -n 's/^BootOrder: //p') == "$original_order" ]]
     [[ $(mokutil --sb-state) == "$secure" ]]
