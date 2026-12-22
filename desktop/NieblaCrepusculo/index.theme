@@ -1,7 +1,7 @@
 [Icon Theme]
 Name=Niebla Crepúsculo
 Comment=Carpetas lavanda de Niebla
-Inherits=ColloidNiebla-Teal-Dark,Colloid-Dark,breeze-dark,hicolor
+Inherits=breeze-dark,hicolor
 Example=folder
 FollowsColorScheme=true
 Directories=places/scalable

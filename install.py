@@ -313,7 +313,10 @@ if (desktop && !desktop.widgets().some(w=>w.type==="local.niebla.media")) {
 def configure_file_appearance():
     core.command("plasma-apply-colorscheme", "NieblaCiruela", check=False)
     icon_switch = Path("/usr/libexec/plasma-changeicons")
-    if icon_switch.is_file():
+    if core.read("kdeglobals", "Icons", "Theme") == "NieblaCrepusculo":
+        # plasma-changeicons omite la recarga si ya está seleccionado el tema.
+        core.command("busctl", "--user", "emit", "/KIconLoader", "org.kde.KIconLoader", "iconChanged", "i", "0")
+    elif icon_switch.is_file():
         core.command(icon_switch, "NieblaCrepusculo")
     else:
         core.write("kdeglobals", "Icons", "Theme", "NieblaCrepusculo")
@@ -343,12 +346,19 @@ def configure_window_decoration():
     }.items():
         core.write("kwinrc", group, key, value)
 
-    # Migra solo la regla anterior de Niebla. Electron ya dibuja sus controles.
+    # KWin también guardó la regla anterior de Niebla con un UUID.
     rules = core.CONFIG / "kwinrulesrc"
-    group = "niebla-chatgpt-decoration"
-    if (rules.is_file() and core.read(rules, group, "wmclass").casefold() == "chatgpt"
-            and core.read(rules, group, "decorationpolicy") == "server"):
-        core.write(rules, group, "decorationpolicy", "client-preference")
+    if not rules.is_file():
+        return
+    groups = core.read(rules, "General", "Order").split(",")
+    for group in filter(None, groups):
+        if group != "niebla-chatgpt-decoration" and (
+                core.read(rules, group, "Description") != "Controles de Niebla en Codex"
+                or core.read(rules, group, "wmclassmatch") != "1"):
+            continue
+        if (core.read(rules, group, "wmclass").casefold() == "chatgpt"
+                and core.read(rules, group, "decorationpolicy") == "server"):
+            core.write(rules, group, "decorationpolicy", "client-preference")
 
 
 def install(args, snapshot=None):

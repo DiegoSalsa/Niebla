@@ -90,5 +90,30 @@ function desktops() { return [desk]; }
         self.assertEqual((music["id"], music["x"], music["y"]), (9, 600, 300))
 
 
+class WindowDecorationTest(unittest.TestCase):
+    def test_migrates_legacy_niebla_chatgpt_rules(self):
+        legacy = {"Description": "Controles de Niebla en Codex", "wmclassmatch": "1",
+                  "wmclass": "Chatgpt", "decorationpolicy": "server"}
+        groups = {
+            "General": {"Order": "legacy-id,niebla-chatgpt-decoration,firefox,user-chatgpt"},
+            "legacy-id": legacy,
+            "niebla-chatgpt-decoration": {"wmclass": "chatgpt", "decorationpolicy": "server"},
+            "firefox": legacy | {"wmclass": "org.mozilla.firefox"},
+            "user-chatgpt": legacy | {"Description": "Regla personal"},
+        }
+
+        with TemporaryDirectory() as directory, patch.object(install.core, "CONFIG", Path(directory)):
+            rules = Path(directory) / "kwinrulesrc"
+            rules.touch()
+            with patch.object(install.core, "read", side_effect=lambda _, group, key: groups[group].get(key, "")), \
+                    patch.object(install.core, "write") as write:
+                install.configure_window_decoration()
+
+        self.assertEqual([call.args[1:] for call in write.call_args_list if call.args[0] == rules], [
+            ("legacy-id", "decorationpolicy", "client-preference"),
+            ("niebla-chatgpt-decoration", "decorationpolicy", "client-preference"),
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
