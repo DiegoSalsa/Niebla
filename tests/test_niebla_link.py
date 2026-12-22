@@ -2,7 +2,11 @@
 import base64
 from ipaddress import IPv4Interface
 import json
+import os
 from pathlib import Path
+import select
+import shlex
+import signal
 import socket
 import struct
 import subprocess
@@ -19,16 +23,22 @@ import niebla_link as link
 import niebla_link_discovery as discovery
 import niebla_link_projects as projects
 import niebla_link_settings as settings_sync
+import niebla_link_terminal as terminal
 import niebla_link_transport as net
 import niebla_link_wake as wake
 
 
 def available_ports():
-    with socket.socket() as public, socket.socket() as private:
-        public.bind(("0.0.0.0", 0))
-        port = public.getsockname()[1]
-        private.bind(("0.0.0.0", port + 1))
-        return port
+    for _ in range(30):
+        with socket.socket() as public, socket.socket() as private:
+            public.bind(("0.0.0.0", 0))
+            port = public.getsockname()[1]
+            try:
+                private.bind(("0.0.0.0", port + 1))
+            except (OSError, OverflowError):
+                continue
+            return port
+    raise RuntimeError("No hay dos puertos TCP consecutivos libres para la prueba.")
 
 
 class DiscoveryTest(unittest.TestCase):
@@ -292,6 +302,71 @@ class LinkTest(unittest.TestCase):
         self.assertIsNotNone(process.poll())
         with self.assertRaises(net.Rejected):
             call("exchange", data)
+
+    def terminal_jobs(self):
+        self.pair()
+        self.b.local("allow", self.a.id, "terminal")
+        dimensions = {"rows": 24, "columns": 80}
+
+        def call(action, data):
+            return self.a.request(self.b.id, "POST", "/v1/terminal/" + action, json.dumps(data).encode())
+
+        with patch.object(link.core, "HOME", self.root):
+            token = call("open", dimensions)["session"]
+        background, detached = self.root / "background.pid", self.root / "detached.pid"
+        daemon = "\n".join(("import os, time", "from pathlib import Path", "if os.fork(): os._exit(0)",
+                            "os.setsid()", "if os.fork(): os._exit(0)",
+                            f"Path({str(detached)!r}).write_text(str(os.getpid()))", "time.sleep(120)"))
+        command = (f"sleep 120 & printf '%s' $! > {shlex.quote(str(background))}; "
+                   f"/usr/bin/python3 -c {shlex.quote(daemon)}\n")
+        call("exchange", {"session": token, **dimensions, "input": base64.b64encode(command.encode()).decode()})
+        deadline = monotonic() + 5
+        def ready(path):
+            return path.exists() and path.read_text().strip().isdigit()
+
+        while not (ready(background) and ready(detached)) and monotonic() < deadline:
+            Event().wait(0.05)
+        self.assertTrue(ready(background) and ready(detached), "No se iniciaron los trabajos remotos")
+        descriptors = []
+        for path in (background, detached):
+            descriptor = os.pidfd_open(int(path.read_text()))
+
+            def cleanup(fd=descriptor):
+                try:
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                finally:
+                    os.close(fd)
+
+            self.addCleanup(cleanup)
+            self.assertFalse(select.select([descriptor], [], [], 0)[0])
+            descriptors.append(descriptor)
+        unrelated = subprocess.Popen(["sleep", "120"], start_new_session=True)
+
+        def cleanup_unrelated():
+            if unrelated.poll() is None:
+                unrelated.terminate()
+            unrelated.wait(timeout=2)
+
+        self.addCleanup(cleanup_unrelated)
+        return token, descriptors, unrelated
+
+    def assert_terminal_jobs_closed(self, token, descriptors, unrelated):
+        for descriptor in descriptors:
+            self.assertTrue(select.select([descriptor], [], [], 2)[0], "Un descendiente remoto siguió ejecutándose")
+        self.assertNotIn(token, self.b.terminals.sessions)
+        self.assertIsNone(unrelated.poll(), "La limpieza afectó un proceso ajeno")
+
+    def test_revoking_terminal_kills_background_and_detached_descendants(self):
+        token, descriptors, unrelated = self.terminal_jobs()
+        self.b.local("revoke", self.a.id, "terminal")
+        self.assert_terminal_jobs_closed(token, descriptors, unrelated)
+
+    def test_disconnected_terminal_kills_background_and_detached_descendants(self):
+        token, descriptors, unrelated = self.terminal_jobs()
+        self.b.terminals.expire(monotonic() + terminal.IDLE_TIMEOUT + 1)
+        self.assert_terminal_jobs_closed(token, descriptors, unrelated)
 
     def test_project_continuity_preserves_conflicts_and_never_deletes(self):
         self.pair()

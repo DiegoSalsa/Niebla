@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Bounded, revocable interactive PTY sessions for authenticated Link peers."""
 import base64
+import ctypes
 import fcntl
 import os
 import pty
@@ -12,7 +13,7 @@ import subprocess
 import sys
 import termios
 from threading import RLock
-from time import monotonic
+from time import monotonic, sleep
 import uuid
 
 import niebla_core as core
@@ -22,6 +23,7 @@ MAX_INPUT = 16 * 1024
 MAX_OUTPUT = 64 * 1024
 IDLE_TIMEOUT = 30
 ACTIONS = {"open", "exchange", "close"}
+PR_SET_CHILD_SUBREAPER = 36
 
 
 def dimensions(data):
@@ -35,6 +37,64 @@ def resize(fd, size):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
 
 
+def prctl(option, value):
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(option, ctypes.c_ulong(value), ctypes.c_ulong(0), ctypes.c_ulong(0), ctypes.c_ulong(0)) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
+def reap_children(shell):
+    while True:
+        try:
+            pid, status = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return False
+        if pid == 0:
+            return True
+        if pid == shell.pid:
+            shell.returncode = os.waitstatus_to_exitcode(status)
+
+
+def supervise(parent, shell_path):
+    """Own the shell's descendants even when they detach from its process group."""
+    stopping = False
+
+    def stop(*_args):
+        nonlocal stopping
+        stopping = True
+
+    for signum in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, stop)
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    # Linux reparents daemonized grandchildren here instead of to init.
+    prctl(PR_SET_CHILD_SUBREAPER, 1)
+    children_path = f"/proc/self/task/{os.getpid()}/children"
+    if stopping or os.getppid() != parent:
+        return 0
+    # Ensure we can enumerate our direct children before starting the shell.
+    with open(children_path, encoding="ascii") as children:
+        children.read()
+    shell = subprocess.Popen([sys.executable, __file__, "--shell", shell_path], start_new_session=True)
+    try:
+        while not stopping and os.getppid() == parent and reap_children(shell) and shell.returncode is None:
+            sleep(0.05)
+    finally:
+        # Only signal unreaped direct children. Their PIDs cannot be reused until
+        # we reap them; descendants orphaned by a killed child return here.
+        # Repeat until there are no children, including detached sessions.
+        while reap_children(shell):
+            with open(children_path, encoding="ascii") as children:
+                pids = [int(value) for value in children.read().split()]
+            for pid in pids:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            sleep(0.02)
+    return 0
+
+
 class Terminal:
     def __init__(self, peer, ticket, size):
         self.peer, self.ticket = peer, ticket
@@ -46,7 +106,7 @@ class Terminal:
         try:
             resize(slave, size)
             shell = pwd.getpwuid(os.getuid()).pw_shell or "/bin/sh"
-            self.process = subprocess.Popen([sys.executable, __file__, "--shell", shell], cwd=core.HOME,
+            self.process = subprocess.Popen([sys.executable, __file__, "--supervise", str(os.getpid()), shell], cwd=core.HOME,
                                             stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
                                             env=os.environ | {"TERM": "xterm-256color"})
             os.set_blocking(self.master, False)
@@ -63,19 +123,15 @@ class Terminal:
                 self.master = None
             if self.process is not None and self.process.poll() is None:
                 try:
-                    os.killpg(self.process.pid, signal.SIGHUP)
-                    self.process.wait(timeout=0.3)
+                    self.process.terminate()
+                    self.process.wait(timeout=2)
                 except ProcessLookupError:
                     pass
                 except subprocess.TimeoutExpired:
-                    try:
-                        os.killpg(self.process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    try:
-                        self.process.wait(timeout=0.5)
-                    except subprocess.TimeoutExpired:
-                        pass
+                    # Keep the subreaper alive if a child is still in an
+                    # uninterruptible kernel wait. It continues cleanup.
+                    pass
+            return self.process is None or self.process.poll() is not None
 
     def exchange(self, data, authorize):
         size = dimensions(data)
@@ -129,6 +185,7 @@ class Terminals:
     def __init__(self):
         self.lock = RLock()
         self.sessions = {}
+        self.closing = {}
 
     def handle(self, peer, action, data, ticket, authorize):
         if not isinstance(data, dict) or action not in ACTIONS:
@@ -136,15 +193,18 @@ class Terminals:
         if action == "open":
             with self.lock:
                 authorize()
-                if len(self.sessions) >= 3 or any(item.peer == peer for item in self.sessions.values()):
+                self.reap_closing()
+                occupied = tuple(self.sessions.values()) + tuple(self.closing.values())
+                if len(occupied) >= 3 or any(item.peer == peer for item in occupied):
                     raise net.Rejected(409, "Ya existe una terminal para este equipo o se alcanzó el límite.")
+                token = uuid.uuid4().hex
                 session = Terminal(peer, ticket, dimensions(data))
                 try:
                     authorize()
                 except BaseException:
-                    session.close()
+                    if not session.close():
+                        self.closing[token] = session
                     raise
-                token = uuid.uuid4().hex
                 self.sessions[token] = session
                 return {"session": token}
         token = data.get("session")
@@ -169,8 +229,17 @@ class Terminals:
     def remove(self, token):
         with self.lock:
             session = self.sessions.pop(token, None)
+            if session is not None:
+                self.closing[token] = session
         if session is not None:
-            session.close()
+            if session.close():
+                with self.lock:
+                    self.closing.pop(token, None)
+
+    def reap_closing(self):
+        with self.lock:
+            self.closing = {token: session for token, session in self.closing.items()
+                            if session.process is not None and session.process.poll() is None}
 
     def close_peer(self, peer=None):
         with self.lock:
@@ -179,13 +248,17 @@ class Terminals:
             self.remove(token)
 
     def expire(self, now):
+        self.reap_closing()
         with self.lock:
             tokens = [token for token, session in self.sessions.items() if now - session.last > IDLE_TIMEOUT]
         for token in tokens:
             self.remove(token)
 
 
-if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--shell":
-    # The child runs after setsid(), avoiding preexec_fn in the threaded service.
-    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-    os.execv(sys.argv[2], [sys.argv[2], "-l"])
+if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--supervise":
+        raise SystemExit(supervise(int(sys.argv[2]), sys.argv[3]))
+    if len(sys.argv) == 3 and sys.argv[1] == "--shell":
+        # The child runs after setsid(), avoiding preexec_fn in the threaded service.
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+        os.execv(sys.argv[2], [sys.argv[2], "-l"])
