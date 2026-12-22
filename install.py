@@ -16,6 +16,7 @@ import sys
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "services"))
 import niebla_core as core
+import niebla_memory
 
 BINS = core.HOME / ".local/bin"
 DEST = core.DATA / "niebla-suite"
@@ -114,14 +115,30 @@ def backup(name=None, legacy=None):
         entries.append({"path": str(path), "asset": asset})
         if asset:
             copy(source, target / asset)
+    memory = niebla_memory.location()
+    if memory.exists() or memory.is_symlink():
+        niebla_memory.copy_notes(memory, target / "memory")
     core.write_json(target / "manifest.json", entries)
     return name
 
 
-def restore(name, archive=True):
-    if not re.fullmatch(r"[\w.-]+", name) or name in (".", ".."):
+def snapshot_folder(name):
+    if not name or not re.fullmatch(r"[\w.-]+", name) or name in (".", ".."):
         raise ValueError("Identificador inválido")
-    folder = BACKUPS / name
+    return BACKUPS / name
+
+
+def restore_memory(name):
+    folder = snapshot_folder(name)
+    source = folder / "memory"
+    if not (folder / "manifest.json").is_file() or source.is_symlink() or not source.is_dir():
+        raise ValueError("La copia no contiene memoria de Niebla")
+    print("Memoria previa archivada en:", backup())
+    niebla_memory.restore(source)
+
+
+def restore(name, archive=True):
+    folder = snapshot_folder(name)
     entries = json.loads((folder / "manifest.json").read_text())
     allowed = set(map(str, managed()))
     for entry in entries:
@@ -421,7 +438,7 @@ def setup(args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["setup", "install", "check", "backup", "restore", "uninstall"])
+    parser.add_argument("action", choices=["setup", "install", "check", "backup", "restore", "uninstall", "memory", "restore-memory"])
     parser.add_argument("name", nargs="?")
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--project-root", type=Path)
@@ -432,6 +449,10 @@ def main():
     os.umask(0o077)
     if args.action == "check":
         compatibility()
+    elif args.action == "memory":
+        niebla_memory.setup()
+    elif args.action == "restore-memory":
+        restore_memory(args.name)
     elif args.action == "backup":
         print(backup())
     elif args.action == "restore":
