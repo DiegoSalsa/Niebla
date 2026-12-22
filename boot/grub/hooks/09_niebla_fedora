@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+# Si Fedora solicitó un arranque excepcional por ID, conserva el menú BLS original
+# disponible para ese arranque concreto.
+echo 'if [ "${boot_once}" = "true" ]; then'
+echo '    set theme=$prefix/themes/niebla/recovery/theme.txt'
+GRUB_GRUBENV_UPDATE=no /etc/grub.d/10_linux
+echo 'fi'
+# El script estándar 10_linux que se ejecuta a continuación puebla el submenú.
+cat <<'GRUB'
+submenu 'Fedora' --class niebla-fedora --hotkey=f --id niebla-fedora {
+    set default=0
+    set timeout=0
+    set theme=$prefix/themes/niebla/recovery/theme.txt
+GRUB

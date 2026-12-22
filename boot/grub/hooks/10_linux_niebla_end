@@ -1,0 +1,3 @@
+#!/bin/sh
+# Cierra el submenú sin envolver el posterior 10_reset_boot_success.
+echo '}'

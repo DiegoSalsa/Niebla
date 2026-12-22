@@ -34,7 +34,7 @@ cd Niebla
 | **Spotlight, Projects and Clipboard** | Search with KRunner, launch project workspaces, follow local processes and ports, and save selected clipboard entries. |
 | **Niebla Link 1.2** | Pair Linux computers on the same local network, share clipboard text and files, view hardware metrics, synchronize Niebla settings, use a remote terminal in Konsole, continue projects, and wake compatible devices. Share the keyboard, pointer and audio across paired devices with per-device permissions. [Setup guide in Spanish](docs/niebla-link.md) |
 | **Window management** | Use the floating dock, optional tiling, and a touchpad gesture for Show Desktop. |
-| **Appearance and boot** | Apply the Plasma palette, Aurorae decoration and lock screen. The Fedora boot and login themes have a [separate setup and recovery guide in Spanish](docs/arranque.md). |
+| **Appearance and boot** | Apply the Plasma palette, Aurorae decoration and lock screen. Niebla Boot adds a graphical Fedora/Windows selector, and Plymouth and login themes have a [separate setup and recovery guide in Spanish](docs/arranque.md). |
 
 See the [visual gallery](docs/gallery.md) for screenshots, demo chapters, and component notes. Some UI labels in the current release are in Spanish.
 

@@ -18,5 +18,5 @@ for index in $(seq -w 0001 0036); do touch "$dest/niebla/animation-$index.png"; 
 python3 "$source_dir/generate.py" "$dest/niebla"
 install -m 0644 "$source_dir/niebla.plymouth" "$dest/niebla/"
 install -m 0644 "$source_dir/plasmalogin.conf" "$dest/"
-install -m 0755 "$source_dir/aplicar.sh" "$source_dir/revertir.sh" "$dest/"
+install -m 0755 "$source_dir/aplicar.sh" "$source_dir/revertir.sh" "$source_dir/acceso.sh" "$dest/"
 install -m 0644 "$source_dir/../plasma/local.niebla.horas/contents/ui/crepusculo.jpg" "$dest/Niebla-acceso.jpg"

@@ -66,4 +66,6 @@ Forecasts are requested from [Open-Meteo](https://open-meteo.com/en/docs) with c
 
 Backups live under `${XDG_STATE_HOME:-$HOME/.local/state}/niebla/backups`. `restore` saves the current state before restoring the selected snapshot and reloads Plasma. `uninstall` restores the initial managed configuration. If you moved the source checkout, the installed recovery script is under `${XDG_DATA_HOME:-$HOME/.local/share}/niebla-suite/install.py`.
 
-For Firefox styles and the Niebla window controls in the tab bar, use `./firefox/profile.py install` and restart Firefox normally. To revert them, close Firefox and run `./firefox/profile.py uninstall`. Follow the [Fedora boot and recovery guide](arranque.md) if you choose to install Plymouth and Plasma Login Manager artwork.
+For Firefox styles and the Niebla window controls in the tab bar, use `./firefox/profile.py install` and restart Firefox normally. To revert them, close Firefox and run `./firefox/profile.py uninstall`.
+
+Follow the [Fedora boot and recovery guide](arranque.md) to set up Niebla Boot for GRUB, Plymouth or Plasma Login Manager.

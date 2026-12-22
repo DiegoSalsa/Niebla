@@ -1,0 +1,61 @@
+# Niebla Boot. GRUB muestra una composición distinta para cada selección.
+title-text: ""
+desktop-color: "#171320"
+desktop-image: "background.png"
+desktop-image-scale-method: "stretch"
+terminal-font: "Unifont Regular 16"
+terminal-box: "terminal_*.png"
+terminal-left: "10%"
+terminal-top: "10%"
+terminal-width: "80%"
+terminal-height: "80%"
+
++ image {
+    left = 50%-150
+    top = 9%
+    width = 300
+    height = 132
+    file = "mark.png"
+}
+
+# Una sola entrada visible: su icono contiene las dos tarjetas y destaca la activa.
+# El menú nativo sigue gestionando la selección, la cuenta atrás y los atajos.
+# GRUB ajusta la altura mínima de boot_menu. La posición desde el borde inferior
+# limita su área visible a una entrada, incluso con el mínimo interno de tres filas.
++ boot_menu {
+    left = 50%-330
+    top = 100%-455
+    width = 662
+    height = 238
+    icon_width = 660
+    icon_height = 238
+    item_height = 238
+    item_spacing = 0
+    item_padding = 0
+    item_icon_space = 0
+    item_font = "Unifont Regular 16"
+    item_color = "#1d1727"
+    selected_item_color = "#1d1727"
+    scrollbar = false
+}
+
++ label {
+    id = "__timeout__"
+    left = 0
+    top = 100%-155
+    width = 100%
+    height = 30
+    text = "Inicio automático en %d s"
+    font = "Unifont Regular 16"
+    color = "#dcb2fa"
+    align = "center"
+}
+
+# El texto estático usa Cantarell rasterizada; GRUB conserva su fuente firmada.
++ image {
+    left = 50%-300
+    top = 100%-54
+    width = 600
+    height = 28
+    file = "navigation.png"
+}

@@ -11,9 +11,8 @@ boot_image="/boot/initramfs-$kernel.img"
 plugin=/usr/lib64/plymouth/two-step.so
 [[ -e $plugin ]]
 themes=/usr/share/plymouth/themes/niebla
-login=/etc/plasmalogin.conf.d/80-niebla.conf
 wall=/usr/share/wallpapers/Niebla-acceso.jpg
-for file in "$themes" "$login" "$wall"; do
+for file in "$themes" "$wall"; do
   [[ ! -e $file ]] || { printf 'Ya existe %s.\n' "$file" >&2; exit 1; }
 done
 install -d -m 0700 /var/backups/niebla
@@ -27,7 +26,10 @@ rollback() {
   rc=$?
   if [[ $rc != 0 ]]; then
     if [[ -f $backup/plymouthd.conf ]]; then cp -a "$backup/plymouthd.conf" /etc/plymouth/plymouthd.conf; fi
-    rm -f -- "$login" "$wall"
+    if [[ -f $backup/acceso/aplicado.conf ]]; then
+      "$source_dir/acceso.sh" revert "$backup/acceso"
+    fi
+    rm -f -- "$wall"
     if [[ -d $themes ]]; then find "$themes" -maxdepth 1 -type f -delete; rmdir "$themes" || :; fi
     printf 'Se conservó el inicio anterior. Respaldo: %s\n' "$backup" >&2
   fi
@@ -37,8 +39,7 @@ trap rollback EXIT
 install -d -m 0755 "$themes"
 install -m 0644 "$source_dir"/niebla/* "$themes/"
 install -m 0644 "$source_dir/Niebla-acceso.jpg" "$wall"
-install -m 0644 "$source_dir/plasmalogin.conf" "$login"
-restorecon -RF "$themes" "$wall" "$login"
+restorecon -RF "$themes" "$wall"
 plymouth-set-default-theme niebla
 # Construir y comprobar la imagen antes de sustituir la del kernel en uso.
 dracut --force "$candidate" "$kernel"
@@ -49,6 +50,7 @@ chmod --reference="$boot_image" "$candidate"
 chown --reference="$boot_image" "$candidate"
 chcon --reference="$boot_image" "$candidate" || restorecon "$candidate"
 install -d -m 0755 /var/lib/niebla-verificacion
+"$source_dir/acceso.sh" apply "$backup/acceso"
 mv -f -- "$candidate" "$boot_image"
 trap - EXIT
 printf 'kernel=%s\ntema=niebla\nlogin=plasmalogin\nresultado=aplicado\n' "$kernel" | install -m 0644 /dev/stdin /var/lib/niebla-verificacion/inicio
