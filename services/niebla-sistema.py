@@ -9,6 +9,7 @@ import time
 from threading import Thread
 
 import niebla_features as features
+from niebla_codex import CodexActivity
 
 from gi.repository import Gio, GLib
 
@@ -26,6 +27,7 @@ VOLUME = "@DEFAULT_AUDIO_SINK@"
 XML = """
 <node><interface name="org.niebla.Sistema">
 <method name="Lease"/>
+<method name="IslandLease"/>
 <method name="Weather"/>
 <method name="Tint"><arg type="s" direction="in"/></method>
 <method name="Projects"/>
@@ -38,6 +40,7 @@ XML = """
 <property name="Forecast" type="s" access="read"/>
 <property name="ProjectsState" type="s" access="read"/>
 <property name="Build" type="s" access="read"/>
+<property name="Codex" type="s" access="read"/>
 <property name="Ambient" type="s" access="read"/>
 </interface></node>
 """
@@ -55,8 +58,10 @@ class Bridge:
         self.introspection = Gio.DBusNodeInfo.new_for_xml(XML)
         self.user.register_object(PATH, self.introspection.interfaces[0], self.dispatch, self.property, None)
         self.owner = Gio.bus_own_name_on_connection(self.user, NAME, Gio.BusNameOwnerFlags.NONE, None, None)
-        self.value = dict.fromkeys(("State", "Activity", "Forecast", "ProjectsState", "Build", "Ambient"), "{}")
+        self.value = dict.fromkeys(("State", "Activity", "Forecast", "ProjectsState", "Build", "Codex", "Ambient"), "{}")
         self.jobs = {}
+        self.codex = CodexActivity()
+        self.codex_due = self.island_lease = 0
         self.refreshing = set()
         self.weather_key = None
         self.weather_due = 0
@@ -120,6 +125,9 @@ class Bridge:
         args = parameters.unpack()
         if name == "Lease":
             self.last_lease = time.monotonic()
+        elif name == "IslandLease":
+            self.last_lease = self.island_lease = time.monotonic()
+            self.scan_codex(self.island_lease)
         elif name == "Tint":
             if args[0] in {"dawn", "day", "dusk", "night"}:
                 self.publish("Ambient", {"phase": args[0]})
@@ -211,7 +219,13 @@ class Bridge:
 
     def publish_build(self):
         latest = next(reversed(self.jobs.values()), {})
-        self.publish("Build", latest | {"count": len(self.jobs)})
+        items = [{"title": job["title"], "percent": job["percent"]} for job in reversed(self.jobs.values())]
+        self.publish("Build", latest | {"count": len(items), "items": items})
+
+    def scan_codex(self, now):
+        if now >= self.codex_due:
+            self.codex_due = now + 2
+            self.fetch("Codex", self.codex.read)
 
     def apply(self, name, value):
         try:
@@ -328,7 +342,12 @@ class Bridge:
             self.jobs.pop(pid, None)
         if stale:
             self.publish_build()
-        if time.monotonic() - self.last_lease > 24 and not (self.timer_end or self.jobs or self.refreshing):
+        now = time.monotonic()
+        if self.island_lease and now - self.island_lease < 18:
+            self.scan_codex(now)
+        elif "Codex" not in self.refreshing:
+            self.publish("Codex", {"items": []})
+        if now - self.last_lease > 24 and not (self.timer_end or self.jobs or self.refreshing):
             return self.quit()
         return GLib.SOURCE_CONTINUE
 

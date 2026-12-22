@@ -22,7 +22,7 @@ DEST = core.DATA / "niebla-suite"
 BACKUPS = core.STATE / "backups"
 ORIGINAL = core.STATE / "baseline"
 PACKAGE = ("install.py", "services", "ui", "firefox", "plasma", "kwin", "boot", "desktop", "tools", "VERSION")
-LIBEXEC_ASSETS = ("niebla-sistema.py", "niebla-media.py", "niebla-proyectos.py", "niebla_features.py")
+LIBEXEC_ASSETS = ("niebla-sistema.py", "niebla-media.py", "niebla-proyectos.py", "niebla_features.py", "niebla_codex.py")
 DESKTOP_ASSETS = {"NieblaArchivos.colors": "color-schemes", "NieblaCrepusculo.colorscheme": "konsole"}
 APPS = {
     "local.niebla.settings": ("Niebla Settings", "preferences-desktop", "niebla-settings", "Settings;DesktopSettings;"),
@@ -274,7 +274,12 @@ def install(args, snapshot=None):
         if path.exists():
             path.unlink()
     if args.project_root:
-        core.write_json(core.NIEBLA / "local.json", {"project_root": str(args.project_root.resolve())})
+        path = core.NIEBLA / "local.json"
+        settings = core.read_json(path, {})
+        if not isinstance(settings, dict):
+            settings = {}
+        settings["project_root"] = str(args.project_root.resolve())
+        core.write_json(path, settings)
     core.write("krunnerrc", "General", "FreeFloating", True)
     core.write("krunnerrc", "Plugins", "niebla-spotlightEnabled", True)
     core.write("kwinrc", "Plugins", "niebla-autoEnabled", True)

@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-from niebla_features import process_start
+from niebla_features import process_start, project_for_path, project_paths, read
 
 HOME = Path.home()
 DATA = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share")) / "niebla"
@@ -69,7 +69,9 @@ def tracked(command):
         name += " " + command[1]
     if len(command) > 2 and command[1] == "run" and command[2] in {"dev", "build", "test", "check", "start"}:
         name += " " + command[2]
-    current = {"pid": pid, "identidad": process_start(pid), "proyecto": Path.cwd().name, "ruta": str(Path.cwd()),
+    cwd = Path.cwd().resolve()
+    project = project_for_path(cwd, set(project_paths())) or cwd
+    current = {"pid": pid, "identidad": process_start(pid), "proyecto": project.name, "ruta": str(cwd),
                "tarea": name, "inicio": began}
     write_json(path, current)
     label = f"{current['proyecto']} · {name}"
@@ -91,19 +93,10 @@ def tracked(command):
 
 
 def projects():
-    try:
-        known = json.loads(REGISTRY.read_text())
-    except (OSError, ValueError):
-        known = []
-    for parent in (HOME / "Proyectos", HOME / "Projects", HOME / "src"):
-        if parent.is_dir():
-            for child in parent.iterdir():
-                if child.is_dir() and any((child / marker).exists() for marker in (".git", "package.json", "pyproject.toml", "Cargo.toml", "compose.yaml")):
-                    known.append(str(child))
-    return sorted({str(Path(item).expanduser().resolve()) for item in known if Path(item).expanduser().is_dir()})
+    return [str(path) for path in project_paths()]
 
 
-def services(project):
+def directory_services(project):
     commands = []
     if (project / "package.json").is_file():
         try:
@@ -116,6 +109,20 @@ def services(project):
             pass
     if any((project / manifest).is_file() for manifest in ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml")):
         commands.append(("docker compose up", ["docker", "compose", "up"]))
+    return commands
+
+
+def services(project):
+    commands = [(label, command, project) for label, command in directory_services(project)]
+    if not commands:
+        try:
+            children = sorted(project.iterdir())
+        except OSError:
+            return commands
+        for child in children:
+            if child.is_dir() and not child.name.startswith(".") and child.name != "node_modules":
+                commands.extend((f"{child.name} · {label}", command, child)
+                                for label, command in directory_services(child))
     return commands
 
 
@@ -134,13 +141,17 @@ def launch():
         path = dialog("--getexistingdirectory", str(HOME / "Proyectos"))
         if path:
             DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
-            write_json(REGISTRY, sorted(set(known + [path])))
+            registered = read(REGISTRY, [])
+            registered = {value for value in registered if isinstance(value, str)} if isinstance(registered, list) else set()
+            registered.add(str(Path(path).resolve()))
+            write_json(REGISTRY, sorted(registered))
     if not path or not Path(path).is_dir():
         return 0
-    project = Path(path)
+    project = Path(path).resolve()
+    path = str(project)
     candidates = services(project)
     options = ["editor", "Abrir VS Code", "sesion", "Abrir VS Code y Konsole", "historial", "Ver sesiones recientes"]
-    for index, (label, _) in enumerate(candidates):
+    for index, (label, _, _) in enumerate(candidates):
         options.extend([str(index), f"Ejecutar {label} en Konsole"])
     action = dialog("--menu", f"{project.name} · Git y terminal local", *options)
     if action in ("editor", "sesion"):
@@ -148,21 +159,23 @@ def launch():
     if action == "sesion":
         start(["konsole", "--separate", "--profile", "Niebla · Crepúsculo", "--workdir", path])
     if action.isdigit() and int(action) < len(candidates):
-        command = candidates[int(action)][1]
+        _, command, directory = candidates[int(action)]
         if shutil.which(command[0]):
-            start(["konsole", "--hold", "--separate", "--profile", "Niebla · Crepúsculo", "--workdir", path,
+            start(["konsole", "--hold", "--separate", "--profile", "Niebla · Crepúsculo", "--workdir", str(directory),
                    "-e", str(HOME / ".local/bin/niebla-run"), *command])
     if action == "historial":
         lines = []
+        roots = {Path(item) for item in known} | {project}
         for file in sorted(STATE.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True):
             try:
                 data = json.loads(file.read_text())
-                matches = data.get("ruta") == str(project) if "ruta" in data else data["proyecto"] == project.name
+                matches = (project_for_path(Path(data["ruta"]).resolve(), roots) == project
+                           if "ruta" in data else data["proyecto"] == project.name)
                 if matches:
                     lines.append(f"{data['tarea']}  ·  código {data.get('resultado', 'en curso')}")
                     if len(lines) == 15:
                         break
-            except (OSError, KeyError, ValueError):
+            except (OSError, KeyError, TypeError, ValueError):
                 continue
         dialog("--msgbox", "\n".join(lines) or "Aún no hay procesos registrados en este proyecto.")
     return 0

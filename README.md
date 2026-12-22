@@ -29,7 +29,7 @@ cd Niebla
 | --- | --- |
 | **Hours and Weather** | Set a local solar schedule, preview weather effects, and see the forecast in the panel. |
 | **Control Center** | Adjust audio, brightness, connectivity, power and focus modes. Read CPU, RAM, GPU and CPU temperature from KSystemStats when sensors are available. |
-| **Activity Island and music** | See timers, downloads and build status beside the clock. Control your MPRIS player from an album-art widget that hides when playback stops. |
+| **Activity Island and music** | Pause, resume and skip tracks from the top panel. See active Codex turns, project commands, downloads and timers beside the clock. |
 | **Spotlight, Projects and Clipboard** | Search with KRunner, launch project workspaces, follow local processes and ports, and save selected clipboard entries. |
 | **Window management** | Use the floating dock, optional tiling, and a touchpad gesture for Show Desktop. |
 | **Appearance and boot** | Apply the Plasma palette, Aurorae decoration and lock screen. The Fedora boot and login themes have a [separate setup and recovery guide in Spanish](docs/arranque.md). |
