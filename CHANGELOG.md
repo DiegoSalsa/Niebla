@@ -1,5 +1,11 @@
 # Registro de cambios
 
+## Niebla Link 1.2 · Escritorio compartido
+
+- Comparte teclado y puntero mediante los portales de Wayland, con transiciones por borde y atajos durante la captura.
+- Conserva la distribución de pantallas en un editor visual con posiciones relativas.
+- Añade audio bidireccional mediante PipeWire para toda la reproducción o aplicaciones seleccionadas.
+
 ## Niebla Link 1.1 · Continuidad
 
 - Sincronización de ajustes por categorías autorizadas, automática o manual, con resolución de conflictos.

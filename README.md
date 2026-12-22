@@ -31,7 +31,7 @@ cd Niebla
 | **Control Center** | Adjust audio, brightness, connectivity, power and focus modes. Read CPU, RAM, GPU and CPU temperature from KSystemStats when sensors are available. |
 | **Activity Island and music** | See timers, downloads and build status beside the clock. Control your MPRIS player from an album-art widget that hides when playback stops. |
 | **Spotlight, Projects and Clipboard** | Search with KRunner, launch project workspaces, follow local processes and ports, and save selected clipboard entries. |
-| **Niebla Link 1.1** | Pair Linux computers on the same local network, share clipboard text and files, view hardware metrics, synchronize Niebla settings, use a remote terminal in Konsole, continue projects, and wake compatible devices. Capabilities require per-device permissions. [Setup guide in Spanish](docs/niebla-link.md) |
+| **Niebla Link 1.2** | Pair Linux computers on the same local network, share clipboard text and files, view hardware metrics, synchronize Niebla settings, use a remote terminal in Konsole, continue projects, and wake compatible devices. Share the keyboard, pointer and audio across paired devices with per-device permissions. [Setup guide in Spanish](docs/niebla-link.md) |
 | **Window management** | Use the floating dock, optional tiling, and a touchpad gesture for Show Desktop. |
 | **Appearance and boot** | Apply the Plasma palette, Aurorae decoration and lock screen. The Fedora boot and login themes have a [separate setup and recovery guide in Spanish](docs/arranque.md). |
 

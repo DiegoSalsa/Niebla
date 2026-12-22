@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: MIT
-"""Lifecycle of authorized, authenticated input channels."""
+"""Lifecycle of authorized, authenticated desktop and audio channels."""
 import socket
 import subprocess
 from threading import RLock, Thread
 from time import monotonic
 
+import niebla_link_audio as audio
 from niebla_link_input import Input
 from niebla_link_layout import Layout, local_screens, screens
 from niebla_link_live import Channel, connect
 import niebla_link_transport as net
 
-CAPS = ("input",)
+CAPS = ("input", "audio")
 MAX_INPUT_PEERS = 7  # leave independent capacity for the other Link features
 
 
@@ -18,6 +19,10 @@ def configuration(value, capability):
     if not isinstance(value, dict) or any(type(value.get(key)) is not bool for key in ("enabled", "automatic")):
         raise ValueError("Opciones de escritorio compartido inválidas.")
     result = {"enabled": value["enabled"], "automatic": value["automatic"]}
+    if capability == "audio":
+        result.update(audio.options(value))
+        if result["enabled"] and result["mode"] == "apps" and not result["applications"]:
+            raise ValueError("Selecciona las aplicaciones cuyo audio deseas compartir.")
     return result
 
 
@@ -34,6 +39,9 @@ class Desktop:
         self.connecting = set()
         self.due = {}
         self.errors = {}
+        self.audio_options = {}
+        self.audio_session = None
+        self.audio_peer = None
         self.input = Input(self.layout, directory, lambda peer: self.authorize(peer, "input"), self.input_error)
         self.closed = False
         self.initialized = False
@@ -58,33 +66,45 @@ class Desktop:
         with self.lock:
             if self.closed:
                 return
+            if capability == "audio" and options["enabled"] and self.enabled["audio"] - {peer}:
+                raise ValueError("Desactiva el audio del otro equipo antes de iniciar otra sesión.")
             if capability == "input" and options["enabled"] and len(self.enabled["input"] - {peer}) >= MAX_INPUT_PEERS:
                 raise ValueError("Hay demasiados equipos habilitados para periféricos simultáneos.")
+            was_enabled = peer in self.enabled[capability]
             self.errors.pop((peer, capability), None)
             self.due.pop((peer, capability), None)
             if options["enabled"]:
                 self.enabled[capability].add(peer)
             else:
                 self.enabled[capability].discard(peer)
-
-            if options["automatic"]:
-                self.automatic_input.add(peer)
+            if capability == "input":
+                if options["automatic"]:
+                    self.automatic_input.add(peer)
+                else:
+                    self.automatic_input.discard(peer)
+                peers = set(self.enabled["input"])
+                automatic = bool(peers & self.automatic_input)
             else:
-                self.automatic_input.discard(peer)
-            peers = set(self.enabled["input"])
-            automatic = bool(peers & self.automatic_input)
+                previous = self.audio_options.get(peer)
+                self.audio_options[peer] = audio.options(options)
+                changed = previous != self.audio_options[peer]
+                session = self.audio_session if self.audio_peer == peer else None
             channel = self.channels.get((peer, capability))
-        if not options["enabled"]:
+        if not options["enabled"] or (capability == "audio" and was_enabled and changed):
             if channel:
                 channel.close()
-            self.input.disconnect(peer, channel)
-        self.input.enable(peers, automatic, retry=options["enabled"])
+            if capability == "audio" and session:
+                session.close()
+        if capability == "input":
+            if not options["enabled"]:
+                self.input.disconnect(peer, channel)
+            self.input.enable(peers, automatic, retry=options["enabled"])
 
     def revoke(self, peer, capability=None, forget=False):
         for cap in CAPS:
             if capability is not None and cap != capability:
                 continue
-            self.enable(peer, cap, {"enabled": False, "automatic": False})
+            self.enable(peer, cap, {"enabled": False, "automatic": False, "mode": "apps", "applications": []})
         if forget:
             self.layout.forget(peer)
 
@@ -93,14 +113,19 @@ class Desktop:
             self.closed = True
             channels = tuple(self.channels.values())
             self.enabled = {cap: set() for cap in CAPS}
+            session = self.audio_session
         self.input.enable(set(), bool(self.automatic_input))
         for channel in channels:
             channel.close()
+        if session:
+            session.close()
         # Wait only for the native cleanup paths, never for user interaction.
         deadline = monotonic() + 3
         native = self.input.native
         if native and native.thread.is_alive():
             native.thread.join(timeout=max(0, deadline - monotonic()))
+        if session and session.thread.is_alive():
+            session.thread.join(timeout=max(0, deadline - monotonic()))
 
     def refresh_geometry(self):
         try:
@@ -160,6 +185,12 @@ class Desktop:
                     with self.lock:
                         self.errors[peer, cap] = str(error)
 
+    def available(self, peer, cap):
+        if cap == "input":
+            return self.input.ready
+        with self.lock:
+            return self.audio_session is None or (self.audio_peer == peer and not self.audio_session.thread.is_alive())
+
     def tick(self, now):
         with self.lock:
             if self.closed:
@@ -181,7 +212,7 @@ class Desktop:
             with self.link.lock:
                 if not self.link.endpoints(peer):
                     continue
-            if self.link.id > peer or not self.input.ready:
+            if self.link.id > peer or not self.available(peer, cap):
                 continue
             key = peer, cap
             with self.lock:
@@ -213,7 +244,7 @@ class Desktop:
                 self.connecting.discard((peer, cap))
 
     def accept(self, request, peer, cap):
-        if self.link.id < peer or not self.input.ready:
+        if self.link.id < peer or not self.available(peer, cap):
             raise net.Rejected(409, "El escritorio compartido local todavía no está preparado.")
         with self.link.lock:
             ticket = self.link.ticket(peer, cap)
@@ -231,16 +262,27 @@ class Desktop:
     def run_channel(self, peer, cap, ticket, connection, initial, accepted=None):
         self.authorize(peer, cap, ticket)
         key = peer, cap
+        session = None
         with self.lock:
-            if peer not in self.enabled[cap] or key in self.channels or not self.input.ready:
+            if peer not in self.enabled[cap] or key in self.channels or not self.available(peer, cap):
                 raise net.Rejected(409, "Ya existe una conexión de esta capacidad.")
-            channel = Channel(connection, cap, lambda: self.authorize(peer, cap, ticket),
-                              lambda kind, data: self.input.receive(peer, kind, data), initial)
+            if cap == "input":
+                receive = lambda kind, data: self.input.receive(peer, kind, data)
+            else:
+                def receive(kind, data):
+                    session.receive(kind, data)
+            channel = Channel(connection, cap, lambda: self.authorize(peer, cap, ticket), receive, initial)
             self.channels[key] = channel
+            if cap == "audio":
+                session = audio.AudioSession(self.directory, channel, self.audio_options[peer], self.audio_completed)
+                self.audio_session, self.audio_peer = session, peer
         try:
             if accepted:
                 accepted()
-            self.input.connect(peer, channel)
+            if cap == "input":
+                self.input.connect(peer, channel)
+            else:
+                session.start()
             channel.run()
         except (ValueError, OSError, RuntimeError):
             channel.close()
@@ -249,19 +291,32 @@ class Desktop:
             with self.lock:
                 if self.channels.get(key) is channel:
                     self.channels.pop(key, None)
-            self.input.disconnect(peer, channel)
+            if cap == "input":
+                self.input.disconnect(peer, channel)
+            elif session:
+                session.close()
+
+    def audio_completed(self, session, message):
+        with self.lock:
+            if self.audio_session is session:
+                peer = self.audio_peer
+                self.audio_session, self.audio_peer = None, None
+                if message and peer in self.enabled["audio"]:
+                    self.errors[peer, "audio"] = message
 
     def view(self, peers):
         with self.lock:
             enabled = {cap: set(values) for cap, values in self.enabled.items()}
             connected = set(self.channels)
             errors = dict(self.errors)
+            streaming = self.audio_peer if self.audio_session and self.audio_session.streaming else None
         with self.input.lock:
             state = {"inputReady": self.input.ready, "inputArmed": self.input.armed,
                      "inputTarget": self.input.outgoing or "", "inputSource": self.input.incoming or "",
-                     "layout": self.layout.view(peers)}
+                     "audioPeer": streaming or "", "layout": self.layout.view(peers)}
             input_error = self.input.error
-        return state, {peer: {"inputEnabled": peer in enabled["input"],
-                              "inputConnected": (peer, "input") in connected,
-                              "inputError": errors.get((peer, "input"), input_error if peer in enabled["input"] else "")}
+        return state, {peer: {"inputEnabled": peer in enabled["input"], "audioEnabled": peer in enabled["audio"],
+                              "inputConnected": (peer, "input") in connected, "audioConnected": (peer, "audio") in connected,
+                              "inputError": errors.get((peer, "input"), input_error if peer in enabled["input"] else ""),
+                              "audioError": errors.get((peer, "audio"), "")}
                        for peer in peers}

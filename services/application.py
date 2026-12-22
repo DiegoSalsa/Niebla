@@ -87,6 +87,11 @@ class Settings(QObject):
     def linkProjects(self):
         return [str(path) for path in core.project_paths()]
 
+    @Slot(result="QVariantList")
+    def linkAudioApplications(self):
+        from niebla_link_audio import applications
+        return applications()
+
     @Slot(result=str)
     def settingsRevision(self):
         paths = [core.NIEBLA / name for name in ("profiles.json", "active.json", "weather.json")]

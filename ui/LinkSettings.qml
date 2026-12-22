@@ -49,6 +49,16 @@ ColumnLayout {
         act("settingsOptions", selectedId, JSON.stringify({categories: categories, automatic: automatic}));
     }
 
+    function openAudio(enabled, automatic) {
+        audioDialog.peer = selectedId;
+        audioDialog.activate = enabled;
+        audioDialog.automatic = automatic;
+        audioDialog.mode = selected?.desktopOptions?.audio?.mode || "all";
+        audioDialog.selectedApps = (selected?.desktopOptions?.audio?.applications || []).slice();
+        audioDialog.refresh();
+        audioDialog.open();
+    }
+
     function connectionText(device) {
         if (!device.available) return qsTr("Fuera de línea");
         if (!device.paired) return qsTr("Disponible para emparejar");
@@ -206,7 +216,8 @@ ColumnLayout {
                     { key: "terminal", name: qsTr("Abrir una terminal de mi usuario") },
                     { key: "projects", name: qsTr("Continuar mis proyectos compartidos") },
                     { key: "wake", name: qsTr("Permitir preparar mi encendido remoto") },
-                    { key: "input", name: qsTr("Controlar mi teclado y puntero") }
+                    { key: "input", name: qsTr("Controlar mi teclado y puntero") },
+                    { key: "audio", name: qsTr("Compartir audio conmigo") }
                 ]
                 SettingRow {
                     required property var modelData
@@ -322,6 +333,39 @@ ColumnLayout {
                     onPlaced: (peer, x, y) => link.act("desktopLayout", peer, JSON.stringify({x: x, y: y}))
                 }
             }
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: link.selected?.paired === true && (link.selected?.allowed || []).includes("audio")
+                C.Label { text: qsTr("Audio compartido"); font.weight: Font.DemiBold }
+                SettingRow {
+                    title: qsTr("Audio bidireccional")
+                    detail: link.desktop.audioPeer === link.selectedId ? qsTr("Audio conectado") : qsTr("Un equipo por sesión")
+                    toggle: link.selected?.audioEnabled || false
+                    value: link.selected?.audioEnabled || false
+                    action: qsTr("Activar")
+                    onActivated: link.openAudio(true, link.selected?.desktopOptions?.audio?.automatic || false)
+                    onSwitched: enabled => {
+                        if (!enabled) link.act("audioOptions", link.selectedId, JSON.stringify({enabled: false, automatic: false,
+                            mode: link.selected?.desktopOptions?.audio?.mode || "all", applications: link.selected?.desktopOptions?.audio?.applications || []}));
+                    }
+                }
+                SettingRow {
+                    title: qsTr("Activación automática de audio")
+                    detail: link.selected?.desktopOptions?.audio?.automatic ? qsTr("Activada") : qsTr("Desactivada")
+                    action: qsTr("Configurar")
+                    onActivated: link.openAudio(link.selected?.audioEnabled || false, link.selected?.desktopOptions?.audio?.automatic || false)
+                }
+                C.Button {
+                    text: qsTr("Configurar fuente de audio")
+                    onClicked: link.openAudio(link.selected?.audioEnabled || false, link.selected?.desktopOptions?.audio?.automatic || false)
+                }
+                C.Label {
+                    Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                    text: link.selected?.audioError || ""
+                    visible: !!text
+                }
+            }
+
             ColumnLayout {
                 Layout.fillWidth: true
                 visible: link.selected?.paired === true && (link.selected?.allowed || []).includes("settings")
@@ -642,6 +686,72 @@ ColumnLayout {
         C.Label {
             width: parent.width; wrapMode: Text.Wrap
             text: qsTr("Este equipo podrá controlar tu puntero y teclado cuando habilites la función y Wayland autorice la sesión. Puedes revocar el permiso y recuperar el control local.")
+        }
+    }
+    C.Dialog {
+        id: audioDialog
+        property string peer
+        property bool activate
+        property bool automatic
+        property string mode: "all"
+        property var selectedApps: []
+        property var apps: []
+        function refresh() {
+            let available = link.settings.linkAudioApplications();
+            selectedApps.forEach(key => {
+                if (!available.some(app => app.key === key)) available.push({key: key, name: key});
+            });
+            apps = available;
+        }
+        parent: C.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(500, parent.width - 36)
+        modal: true
+        title: qsTr("Fuente de audio")
+        standardButtons: C.Dialog.Ok | C.Dialog.Cancel
+        onAccepted: link.act("audioOptions", peer, JSON.stringify({enabled: activate || automatic, automatic: automatic,
+            mode: mode, applications: selectedApps}))
+        ColumnLayout {
+            anchors.fill: parent
+            C.RadioButton {
+                text: qsTr("Toda la reproducción del sistema")
+                checked: audioDialog.mode === "all"
+                onToggled: if (checked) audioDialog.mode = "all"
+            }
+            C.RadioButton {
+                text: qsTr("Solo aplicaciones seleccionadas")
+                checked: audioDialog.mode === "apps"
+                onToggled: if (checked) audioDialog.mode = "apps"
+            }
+            C.CheckBox { text: qsTr("Activar automáticamente con este equipo"); checked: audioDialog.automatic;
+                onToggled: audioDialog.automatic = checked }
+            C.Button { visible: audioDialog.mode === "apps"; text: qsTr("Actualizar aplicaciones"); onClicked: audioDialog.refresh() }
+            C.ScrollView {
+                visible: audioDialog.mode === "apps"
+                Layout.fillWidth: true; Layout.preferredHeight: 160
+                contentWidth: availableWidth
+                ColumnLayout {
+                    width: parent.width
+                    Repeater {
+                        model: audioDialog.apps
+                        C.CheckBox {
+                            required property var modelData
+                            text: modelData.name
+                            checked: audioDialog.selectedApps.includes(modelData.key)
+                            onToggled: {
+                                let values = audioDialog.selectedApps.filter(key => key !== modelData.key);
+                                if (checked) values.push(modelData.key);
+                                audioDialog.selectedApps = values;
+                            }
+                        }
+                    }
+                    C.Label { visible: audioDialog.apps.length === 0; text: qsTr("Inicia la reproducción de las aplicaciones que quieras compartir."); wrapMode: Text.Wrap }
+                }
+            }
+            C.Label {
+                Layout.fillWidth: true; wrapMode: Text.Wrap
+                text: qsTr("El sonido local se mantiene en tu salida seleccionada y el audio remoto se mezcla aparte. Al cerrar la sesión se restauran las conexiones de audio.")
+            }
         }
     }
     C.Dialog {

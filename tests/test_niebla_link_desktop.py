@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
 
 import niebla_link as link
+import niebla_link_audio as audio
 from niebla_link_input import Input, validate_events
 from niebla_link_layout import Layout, Rect, screens
 import niebla_link_live as live
@@ -186,6 +187,95 @@ class TransportTest(unittest.TestCase):
                     if isinstance(native, Mock):
                         native.thread.is_alive.return_value = False
                     node.stop()
+
+
+class AudioTest(unittest.TestCase):
+    def test_buffer_bounds_drop_stale_frames_and_insert_silence(self):
+        buffer = audio.Jitter()
+        self.assertIsNone(buffer.take())
+        for index in range(audio.MAX_JITTER + 2):
+            buffer.put(bytes([index]) * live.AUDIO_BYTES)
+        self.assertEqual(buffer.dropped, 2)
+        self.assertEqual(buffer.take()[0], 2)
+        for _ in range(audio.MAX_JITTER - 1):
+            buffer.take()
+        self.assertEqual(buffer.take(), bytes(live.AUDIO_BYTES))
+        self.assertEqual(buffer.underruns, 1)
+
+    def test_selection_loop_prevention_and_original_routes_are_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            router = audio.Router(Path(directory), {"mode": "apps", "applications": ["player"]})
+            router.physical, router.loopback = "speakers", Mock()
+            router.loopback.poll.return_value = None
+            sinks = {"1": "speakers", "2": "headphones", "3": router.virtual}
+
+            def stream(index, sink, app, serial):
+                return {"index": index, "sink": sink, "properties": {"application.name": app, "object.serial": serial}}
+
+            selected = stream(5, 2, "player", 50)
+            untouched = stream(6, 1, "browser", 60)
+            incoming = stream(7, 1, audio.APP, 70)
+            with (patch.object(router, "sinks", return_value=sinks),
+                  patch.object(audio, "records", return_value=[selected, untouched, incoming]),
+                  patch.object(audio, "pactl") as call):
+                router.refresh()
+                call.assert_called_once_with("move-sink-input", "5", router.virtual)
+                self.assertEqual(router.original["5"]["sink"], "headphones")
+            router.choices["mode"] = "all"
+            router.original.clear()
+            with (patch.object(router, "sinks", return_value=sinks),
+                  patch.object(audio, "records", return_value=[selected, untouched, incoming]),
+                  patch.object(audio, "pactl") as call):
+                router.refresh()
+                self.assertEqual([entry.args[1] for entry in call.call_args_list], ["5", "6"])
+            playback = audio.cat_command(False, router.physical, router.virtual + "_rx")
+            self.assertEqual(playback[playback.index("--target") + 1], router.physical)
+            capture = audio.cat_command(True, router.virtual, router.virtual + "_tx")
+            self.assertEqual(capture[capture.index("--target") + 1], router.virtual)
+
+    def test_audio_frames_travel_in_both_directions_and_close_together(self):
+        left_socket, right_socket = socket.socketpair()
+        with left_socket, right_socket:
+            captured = [[], []]
+            ready = [Event(), Event()]
+
+            def receive(index, kind, payload):
+                captured[index].append((kind, payload))
+                ready[index].set()
+
+            channels = [live.Channel(sock, "audio", lambda: None, lambda *args, i=index: receive(i, *args))
+                        for index, sock in enumerate((left_socket, right_socket))]
+            jobs = [Thread(target=channel.run) for channel in channels]
+            for job in jobs:
+                job.start()
+            try:
+                packets = [bytes([index + 1]) * live.AUDIO_BYTES for index in range(2)]
+                for channel, data in zip(channels, packets):
+                    self.assertTrue(channel.send_audio(data))
+                self.assertTrue(all(event.wait(1) for event in ready))
+                self.assertEqual(captured, [[(live.AUDIO, packets[1])], [(live.AUDIO, packets[0])]])
+                channels[0].close()
+                self.assertTrue(channels[1].closed.wait(1))
+            finally:
+                for channel in channels:
+                    channel.close()
+                for job in jobs:
+                    job.join(2)
+
+    def test_one_audio_peer_does_not_limit_input_peers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            node = link.Link(Path(directory), lambda: {}, interfaces=())
+            manager = node.desktop
+            manager.input.enable = Mock()
+            try:
+                manager.enable(RIGHT, "audio", {"enabled": True, "automatic": True, "mode": "all", "applications": []})
+                with self.assertRaises(ValueError):
+                    manager.enable(FAR, "audio", {"enabled": True, "automatic": False, "mode": "all", "applications": []})
+                for peer in (RIGHT, FAR):
+                    manager.enable(peer, "input", {"enabled": True, "automatic": False})
+                self.assertEqual(manager.enabled["input"], {RIGHT, FAR})
+            finally:
+                node.stop()
 
 
 if __name__ == "__main__":

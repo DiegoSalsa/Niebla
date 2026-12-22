@@ -1,6 +1,6 @@
-# Niebla Link 1.1 · Continuidad
+# Niebla Link 1.2 · Escritorio compartido
 
-Niebla Link conecta equipos Linux con Fedora KDE Plasma 45 y Wayland en una misma LAN IPv4. La versión 1.1 mantiene las capacidades de la fase 1 y añade la continuidad de ajustes, terminal, proyectos y encendido remoto. El módulo queda desactivado tras una instalación nueva y se controla desde **Niebla Settings → Niebla Link**. La tarjeta del Centro de control muestra su estado y abre esa sección.
+Niebla Link conecta equipos Linux con Fedora KDE Plasma 45 y Wayland en una misma LAN IPv4. La versión 1.2 añade periféricos compartidos, distribución visual y audio bidireccional a las funciones de Continuidad. El módulo queda desactivado tras una instalación nueva y se controla desde **Niebla Settings → Niebla Link**. La tarjeta del Centro de control muestra su estado y abre esa sección.
 
 ## Instalar y conectar
 
@@ -25,6 +25,26 @@ Link complementa Avahi con consultas mDNS IPv4 desde puertos efímeros para reci
 
 Los conflictos pendientes de ajustes y proyectos se guardan con las referencias de sincronización en los archivos privados `settings-baselines.json` y `project-baselines.json` del estado de Link. Se recuperan al iniciar el servicio, aunque el otro equipo esté desconectado. Una diferencia pendiente que siga existiendo requiere una elección explícita desde cualquiera de los equipos. Antes de ejecutar la elección, Link vuelve a comparar los valores o archivos vigentes con los mostrados en el diálogo; si cambiaron, actualiza el conflicto y solicita una nueva elección. Las referencias anteriores de la versión 1.1 se leen automáticamente. Olvidar un equipo o dejar de compartir un proyecto retira su estado asociado.
 
+## Escritorio compartido
+
+### Periféricos y pantallas
+
+1. En ambos equipos, selecciona el dispositivo emparejado y concede **Controlar mi teclado y puntero**. Habilita los periféricos y autoriza teclado y puntero en los diálogos de Wayland.
+2. En **Distribución de pantallas**, arrastra los equipos hasta unir los bordes correspondientes. Puedes situarlos a la izquierda, derecha, arriba o abajo. El editor usa tamaños lógicos del compositor, conserva la posición entre reinicios y deja fijo el equipo local. Guarda una distribución coherente en cada equipo desde el que quieras controlar a los demás.
+3. Cruza el borde compartido para activar la captura. Durante la captura, **Ctrl+Alt+Mayús+Espacio** recorre los destinos disponibles y el equipo local. **Ctrl+Alt+Mayús+Esc** devuelve el control local. También puedes usar **Recuperar control local** para detener una sesión entrante.
+4. Opcionalmente, activa el inicio automático. Se solicita persistencia al portal según el permiso que conceda el compositor. Si el portal requiere confirmación, la función espera esa autorización.
+
+Los portales InputCapture y RemoteDesktop gestionan la captura y la emulación con libei. El acceso no requiere privilegios elevados. Cuando se revoca el permiso, expira el canal o se cierra la sesión del portal, Link devuelve la captura al compositor y libera las teclas y botones emulados. Los equipos desconectados conservan su lugar en el editor y sus bordes quedan inactivos. En Fedora se requieren `libei`, `kscreen` y el backend `xdg-desktop-portal-kde` para estas funciones.
+
+### Audio
+
+1. En ambos equipos, concede **Compartir audio conmigo** y activa el audio bidireccional para el otro equipo.
+2. Elige toda la reproducción del sistema o selecciona aplicaciones cuyo audio ya esté activo. Ambos equipos pueden elegir su modalidad de forma independiente. La activación automática es opcional.
+3. PipeWire reproduce la salida virtual de Niebla en la salida local seleccionada. El retorno remoto entra directamente en la salida local por otra conexión y queda fuera de la captura. Al cerrar se restauran las rutas de las aplicaciones activas. Si cambia la salida predeterminada durante una sesión de audio del sistema, Link interrumpe la sesión para conservar la nueva elección.
+4. El audio admite un solo equipo remoto por sesión. Los periféricos pueden conservar varios destinos. En Fedora se usan `pw-cat` y `pw-loopback` de `pipewire-utils`, y `pactl` con el servicio de compatibilidad `pipewire-pulseaudio`.
+
+Link transporta audio PCM estéreo de 48 kHz en tramas de 10 ms. Conserva una cola de recepción breve y descarta las tramas antiguas si se llena. Los canales de audio y periféricos usan las identidades TLS mutuas existentes y mantienen cuotas independientes de las operaciones de Continuidad.
+
 ## Integración y decisiones
 
 | Tecnología | Evaluación |
@@ -33,8 +53,8 @@ Los conflictos pendientes de ajustes y proyectos se guardan con las referencias 
 | Avahi y OpenSSL | Avahi anuncia y resuelve `_niebla-link._tcp` por DNS-SD. Niebla Link usa HTTP sobre TLS 1.3 con autenticación mutua. La primera escucha presenta únicamente un certificado público. La segunda requiere certificados aprobados y comprueba su huella completa. El código de emparejamiento representa la huella SHA-256 del certificado. [Avahi](https://avahi.org/), [TLS en Python](https://docs.python.org/3/library/ssl.html) |
 | Plasma y Wayland | Qt Quick y Qt ofrecen acceso al portapapeles desde la ventana activa. KSystemStats alimenta la vista remota con los mismos sensores base del Centro de control. Para una pantalla extendida, KWin dispone de salidas virtuales de captura y Plasma ofrece los portales correspondientes. Una fase posterior debe validar una salida independiente que el compositor pueda colocar junto al monitor principal y el transporte hacia el notebook. [KSystemStats](https://github.com/KDE/ksystemstats), [salidas virtuales en KWin](https://kde.org/announcements/changelogs/plasma/5/5.23.5-5.24.0/), [integración con el portal](https://kde.org/announcements/changelogs/plasma/6/6.4.5-6.4.90/) |
 | Konsole y PTY | La terminal de Continuidad usa Konsole en el cliente y una pseudoterminal Linux en el equipo remoto. La autenticación y el permiso independiente se conservan en Link; no se necesita un servicio SSH. |
-| Deskflow | Candidato para compartir teclado y ratón. En Wayland usa libei y libportal. La fase correspondiente debe verificar captura y control con los portales de KDE. [Compatibilidad de Deskflow](https://github.com/deskflow/deskflow/wiki/Project-FAQ) |
-| PipeWire | Candidato para transportar audio con los módulos RTP y mezclarlo con el audio local en la salida seleccionada. La fase correspondiente debe definir cómo autorizar el flujo, y validar latencia, reloj y reconexión. [RTP de PipeWire](https://pipewire.pages.freedesktop.org/pipewire/devel/page_rtp_module_internals.html), [mezcla y enrutamiento](https://pipewire.pages.freedesktop.org/pipewire/devel/page_overview.html) |
+| Periféricos Wayland | InputCapture activa las barreras; RemoteDesktop autoriza la emulación. [Portal InputCapture](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.InputCapture.html) · [API libei](https://libinput.pages.freedesktop.org/libei/api/group__libei.html) |
+| PipeWire | Una salida virtual local y un flujo de retorno separado evitan la retransmisión del audio entrante. [Loopback de PipeWire](https://pipewire.pages.freedesktop.org/pipewire/page_module_loopback.html) |
 
 El certificado y la clave privada se generan en cada equipo. Las identidades aprobadas y sus permisos quedan bajo `niebla/link` en el directorio de estado del usuario, fuera de las copias de configuración que hace el instalador. Avahi publica la huella y el nombre mDNS del equipo. Los datos de las capacidades circulan directamente por TLS en la LAN. Cada solicitud vuelve a comprobar el permiso y las transferencias comprueban revocaciones antes de guardar el archivo definitivo.
 
@@ -48,5 +68,8 @@ El certificado y la clave privada se generan en cada equipo. Las identidades apr
 6. Autoriza la terminal, abre Konsole, ejecuta un comando interactivo y cambia el tamaño de la ventana. Inicia trabajos de prueba en segundo plano, revoca el permiso desde el receptor y comprueba que terminan tanto el shell como sus descendientes. Repite dejando que una sesión desconectada caduque y verifica que los procesos independientes continúan.
 7. Comparte dos carpetas de prueba con el mismo nombre, crea archivos nuevos en ambos equipos y modifica un archivo común. Confirma la sincronización, la persistencia de conflictos tras reiniciar Link y la conservación de archivos al borrar uno en un equipo. Configura límites diferentes y comprueba que una unión que excede el límite menor se rechaza antes de transferir los archivos.
 8. Con un equipo compatible, autoriza el encendido, confirma que se han guardado sus datos y apágalo cuando estés listo. Envía el paquete de encendido desde el otro equipo y comprueba el arranque físico.
+
+9. En ambos equipos autoriza Wayland, prueba los cruces por borde con alturas distintas y los atajos durante la captura. Mantén una tecla o botón pulsado, revoca el permiso o desconecta uno de los equipos y comprueba que se libera el control.
+10. Repite con audio en modo sistema y por aplicación, verifica que ambos lados oyen audio local y remoto sin eco digital, y comprueba que se restauran las rutas tras revocar o desconectar. Mide la latencia de un impulso sonoro entre equipos y compara el consumo en reposo y con los flujos activos con `./tools/measure.py`.
 
 Las pruebas automatizadas se ejecutan con `/usr/bin/python3 -m unittest discover -s tests -v`.

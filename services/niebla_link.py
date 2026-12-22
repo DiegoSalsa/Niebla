@@ -35,7 +35,7 @@ NAME = "org.niebla.Link"
 LINK_VERSION = "1.2"
 PATH = "/org/niebla/Link"
 PROPERTIES = "org.freedesktop.DBus.Properties"
-CAPABILITIES = {"clipboard", "files", "metrics", "settings", "terminal", "projects", "wake", "input"}
+CAPABILITIES = {"clipboard", "files", "metrics", "settings", "terminal", "projects", "wake", "input", "audio"}
 SENSOR_SERVICE = "org.kde.ksystemstats1"
 SENSOR_PATH = "/org/kde/ksystemstats1"
 SENSORS = {"cpu/all/usage": "cpu", "memory/physical/usedPercent": "ram", "gpu/all/usage": "gpu"}
@@ -414,13 +414,17 @@ class Link:
         if action == "desktopLayout":
             self.desktop.move(peer, json.loads(value))
             return
-        if action == "inputOptions":
-            capability = "input"
+        if action in ("inputOptions", "audioOptions"):
+            capability = "input" if action == "inputOptions" else "audio"
             options = desktop_share.configuration(json.loads(value), capability)
             if not options["enabled"]:
                 options["automatic"] = False
             with self.lock:
-                self.require(peer, capability) if options["enabled"] else self.require(peer)
+                saved = self.require(peer, capability) if options["enabled"] else self.require(peer)
+                if capability == "audio" and options["automatic"] and any(
+                        name != peer and "audio" in other["allowed"] and other.get("desktop", {}).get("audio", {}).get("automatic")
+                        for name, other in self.peers.items()):
+                    raise ValueError("Solo un equipo puede tener audio automático habilitado.")
             self.desktop.enable(peer, capability, options)
             try:
                 with self.lock:
