@@ -17,10 +17,10 @@ Desde Konsole, en una sesión Plasma con Wayland, ejecuta estos comandos con tu 
 ```bash
 git clone --depth 1 https://github.com/DiegoSalsa/Niebla.git
 cd Niebla
-./install.py setup
+./install.py setup --empty-desktop
 ```
 
-Consulta la [lista de dependencias para Fedora](docs/install.md#fedora-dependencies) y la [configuración de ciudad](docs/install.md#city-and-weather). Más abajo están la [instalación por componentes](#instalar-y-recuperar) y las [instrucciones de recuperación](#copias-de-seguridad).
+`--empty-desktop` deja el escritorio despejado y conserva los archivos de Escritorio en su ubicación. Omite la opción si prefieres verlos. Consulta la [lista de dependencias para Fedora](docs/install.md#fedora-dependencies), la [configuración de ciudad](docs/install.md#city-and-weather) y la [guía de música y Spotify Connect](docs/install.md#music-and-spotify-connect). Más abajo están la [instalación por componentes](#instalar-y-recuperar) y las [instrucciones de recuperación](#copias-de-seguridad).
 
 ## Niebla Link 1.2 · Escritorio compartido
 
@@ -111,6 +111,7 @@ Ejecuta desde una sesión Plasma/Wayland. El instalador comprueba las dependenci
 - El **portapapeles visual** guarda el contenido que eliges con **Guardar selección** o **Ctrl + Mayús + V** dentro de la ventana. Por defecto el historial vive en el directorio privado de la sesión. Activa la persistencia desde sus preferencias si quieres conservarlo al cerrar sesión. Se excluyen los formatos sensibles señalados por el origen y los patrones de credenciales conocidos. Una contraseña sin marca ni patrón distintivo puede parecer texto normal. Usa la captura explícita para conservar material que hayas revisado.
 - El **mosaico** se activa con **Meta + Alt + T**. **Meta + Alt + F** libera la ventana activa. **Meta + Alt + R** recalcula la disposición. Cambiar de perfil puede activar o desactivar el mosaico de acuerdo con el perfil.
 - El **reloj** muestra un calendario al pulsarlo. La isla usa cambios observados por el servicio del sistema, eventos de desarrollo, estados MPRIS y trabajos KDE. No sustituye el sistema de notificaciones. En un perfil con actividad deshabilitada, la cápsula sigue mostrando la hora.
+- El **widget musical** se crea en la esquina superior derecha. Muestra portada, progreso, controles y espectro CAVA durante la reproducción. El instalador incluye el lanzador Espectro · Niebla y el perfil Crepúsculo de Konsole. Swiftify puede reproducir localmente con Soloist después de vincular la cuenta mediante Spotify Connect. [Guía de configuración](docs/install.md#music-and-spotify-connect).
 
 ## Firefox
 

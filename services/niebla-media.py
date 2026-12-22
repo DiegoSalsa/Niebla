@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -23,7 +24,7 @@ PLAYER_OBJECT = "/org/mpris/MediaPlayer2"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 BANDS = 14
 SILENCE = [0] * BANDS
-CAVA = Path.home() / ".local/bin/cava"
+CAVA = shutil.which("cava") or shutil.which(str(Path.home() / ".local/bin/cava"))
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "materialfy/Materialfy/lyrics"
 
 INTROSPECTION = """
@@ -190,7 +191,7 @@ channels = mono
         stream = audio_stream(self.pid)
         if stream != self.stream:
             self.stop_spectrum()
-            if stream and CAVA.is_file():
+            if stream and CAVA:
                 self.start_spectrum(stream)
         self.publish_lyrics()
         self.refresh_cover()
@@ -306,7 +307,7 @@ channels = mono
 
     def start_spectrum(self, stream):
         try:
-            self.cava = subprocess.Popen([str(CAVA), "-p", str(self.config)], stdin=subprocess.DEVNULL,
+            self.cava = subprocess.Popen([CAVA, "-p", str(self.config)], stdin=subprocess.DEVNULL,
                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             with os.fdopen(os.open(self.fifo, os.O_RDWR | os.O_CLOEXEC), "wb") as fifo:
                 self.capture = subprocess.Popen(

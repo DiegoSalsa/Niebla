@@ -5,6 +5,9 @@
 - Comparte teclado y puntero mediante los portales de Wayland, con transiciones por borde y atajos durante la captura.
 - Conserva la distribución de pantallas en un editor visual con posiciones relativas.
 - Añade audio bidireccional mediante PipeWire para toda la reproducción o aplicaciones seleccionadas.
+- Corrige la ruta de retorno de audio mediante `pacat` para reproducir en la salida física ya seleccionada.
+- Coloca el widget musical nuevo en la esquina superior derecha, detecta CAVA desde el sistema y añade su lanzador con el perfil Crepúsculo de Konsole.
+- Documenta la configuración y el emparejamiento de Swiftify con Spotify Soloist para reproducir música localmente.
 
 ## Niebla Link 1.1 · Continuidad
 

@@ -23,7 +23,9 @@ BACKUPS = core.STATE / "backups"
 ORIGINAL = core.STATE / "baseline"
 PACKAGE = ("install.py", "services", "ui", "firefox", "plasma", "kwin", "boot", "desktop", "tools", "VERSION")
 LIBEXEC_ASSETS = ("niebla-sistema.py", "niebla-media.py", "niebla-proyectos.py", "niebla_features.py")
-DESKTOP_ASSETS = {"NieblaArchivos.colors": "color-schemes", "NieblaCrepusculo.colorscheme": "konsole"}
+DESKTOP_ASSETS = {"NieblaArchivos.colors": "color-schemes", "NieblaCrepusculo.colorscheme": "konsole",
+                  "NieblaCrepusculo.profile": "konsole",
+                  "local.niebla.spectrum.desktop": "applications"}
 APPS = {
     "local.niebla.settings": ("Niebla Settings", "preferences-desktop", "niebla-settings", "Settings;DesktopSettings;"),
     "local.niebla.clipboard": ("Portapapeles · Niebla", "edit-paste", "niebla-clipboard", "Utility;"),
@@ -260,14 +262,28 @@ if (nativeDock) {
 const desktop = desktops().find(d=>d.screen===0);
 if (desktop) {
     desktop.currentConfigGroup=["General"];
-    if (BLANK) desktop.writeConfig("url", BLANK);
-    if (!desktop.widgets().some(w=>w.type==="local.niebla.media"))
-        desktop.addWidget("local.niebla.media");
+    if (BLANK && desktop.readConfig("url", "") !== BLANK) {
+        desktop.writeConfig("url", BLANK);
+        desktop.reloadConfig();
+    }
     if (desktop.wallpaperPlugin!=="local.niebla.horas") desktop.wallpaperPlugin="local.niebla.horas";
-    desktop.reloadConfig();
 }
 '''
     core.plasma(source.replace("BLANK", json.dumps(blank.as_uri() if hide_folder else "")), timeout=25)
+    # Apply the containment settings before creating the applet so a reload cannot discard it.
+    core.plasma(r'''
+const desktop = desktops().find(d=>d.screen===0);
+if (desktop && !desktop.widgets().some(w=>w.type==="local.niebla.media")) {
+    const area = screenGeometry(desktop.screen);
+    const margin = 24;
+    const width = Math.min(422, Math.max(320, area.width - 2 * margin));
+    const height = 246;
+    const music = desktop.addWidget("local.niebla.media", Math.max(0, area.width - width - margin),
+                                    margin, width, height);
+    if (!music || !music.id)
+        throw new Error("No se pudo crear el widget musical de Niebla");
+}
+''', timeout=25)
 
 
 def install(args, snapshot=None):

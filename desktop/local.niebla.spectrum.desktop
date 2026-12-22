@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Espectro · Niebla
+Comment=Visualizador de audio CAVA
+Icon=audio-x-generic
+TryExec=cava
+Exec=konsole --separate --profile NieblaCrepusculo -e cava
+Terminal=false
+Categories=AudioVideo;Audio;

@@ -41,7 +41,7 @@ Los portales InputCapture y RemoteDesktop gestionan la captura y la emulación c
 1. En ambos equipos, concede **Compartir audio conmigo** y activa el audio bidireccional para el otro equipo.
 2. Elige toda la reproducción del sistema o selecciona aplicaciones cuyo audio ya esté activo. Ambos equipos pueden elegir su modalidad de forma independiente. La activación automática es opcional.
 3. PipeWire reproduce la salida virtual de Niebla en la salida local seleccionada. El retorno remoto entra directamente en la salida local por otra conexión y queda fuera de la captura. Al cerrar se restauran las rutas de las aplicaciones activas. Si cambia la salida predeterminada durante una sesión de audio del sistema, Link interrumpe la sesión para conservar la nueva elección.
-4. El audio admite un solo equipo remoto por sesión. Los periféricos pueden conservar varios destinos. En Fedora se usan `pw-cat` y `pw-loopback` de `pipewire-utils`, y `pactl` con el servicio de compatibilidad `pipewire-pulseaudio`.
+4. El audio admite un solo equipo remoto por sesión. Los periféricos pueden conservar varios destinos. En Fedora instala `pipewire-utils` para `pw-cat` y `pw-loopback`, y `pulseaudio-utils` para `pactl` y `pacat`. Link captura la salida virtual con `pw-cat` y reproduce el retorno mediante `pacat` en la salida física elegida, aunque el dispositivo predeterminado sea la salida virtual de Link.
 
 Link transporta audio PCM estéreo de 48 kHz en tramas de 10 ms. Conserva una cola de recepción breve y descarta las tramas antiguas si se llena. Los canales de audio y periféricos usan las identidades TLS mutuas existentes y mantienen cuotas independientes de las operaciones de Continuidad.
 

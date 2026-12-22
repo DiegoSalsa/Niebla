@@ -229,8 +229,12 @@ class AudioTest(unittest.TestCase):
                 router.refresh()
                 self.assertEqual([entry.args[1] for entry in call.call_args_list], ["5", "6"])
             playback = audio.cat_command(False, router.physical, router.virtual + "_rx")
-            self.assertEqual(playback[playback.index("--target") + 1], router.physical)
+            self.assertEqual(playback[0], "pacat")
+            self.assertIn(f"--device={router.physical}", playback)
+            self.assertIn(f"--property=application.name={audio.APP}", playback)
+            self.assertIn("--property=node.dont-move=true", playback)
             capture = audio.cat_command(True, router.virtual, router.virtual + "_tx")
+            self.assertEqual(capture[0], "pw-cat")
             self.assertEqual(capture[capture.index("--target") + 1], router.virtual)
 
     def test_audio_frames_travel_in_both_directions_and_close_together(self):

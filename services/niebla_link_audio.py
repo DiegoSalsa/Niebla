@@ -132,7 +132,7 @@ class Router:
                     pactl("move-sink-input", str(stream["index"]), destination)
 
     def start(self, stopped):
-        if any(not shutil.which(tool) for tool in ("pactl", "pw-loopback", "pw-cat")):
+        if any(not shutil.which(tool) for tool in ("pactl", "pacat", "pw-loopback", "pw-cat")):
             raise RuntimeError("Faltan las herramientas de PipeWire y su compatibilidad PulseAudio.")
         if self.choices["mode"] == "apps" and not self.choices["applications"]:
             raise ValueError("Selecciona al menos una aplicación de audio.")
@@ -211,11 +211,15 @@ class Router:
 
 
 def cat_command(record, target, name):
+    if not record:
+        # The physical sink is selected by its PulseAudio name, including when Link owns the default sink.
+        return ["pacat", "--playback", "--raw", "--rate=48000", "--channels=2", "--format=s16le",
+                "--latency-msec=80", "--process-time-msec=10", f"--device={target}",
+                f"--property=node.name={name}", f"--property=application.name={APP}",
+                "--property=node.dont-reconnect=true", "--property=node.dont-move=true"]
     props = {"node.name": name, "application.name": APP, "media.name": APP,
-             "node.dont-reconnect": True, "node.dont-move": True}
-    if record:
-        props["stream.capture.sink"] = True
-    return ["pw-cat", "--record" if record else "--playback", "--raw", "--rate", "48000", "--channels", "2",
+             "node.dont-reconnect": True, "node.dont-move": True, "stream.capture.sink": True}
+    return ["pw-cat", "--record", "--raw", "--rate", "48000", "--channels", "2",
             "--format", "s16", "--latency", "20ms", "--target", target, "--properties", json.dumps(props), "-"]
 
 
