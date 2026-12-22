@@ -1,0 +1,622 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Niebla Link's unprivileged session service."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import http.client
+import json
+import math
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import subprocess
+import tempfile
+from threading import Event, RLock, Thread
+import time
+from urllib.parse import quote, unquote
+import uuid
+
+from gi.repository import Gio, GLib, GLibUnix
+
+import niebla_core as core
+import niebla_link_transport as net
+from niebla_privacy import CREDENTIAL, deny_text
+
+NAME = "org.niebla.Link"
+PATH = "/org/niebla/Link"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+CAPABILITIES = {"clipboard", "files", "metrics"}
+SENSOR_SERVICE = "org.kde.ksystemstats1"
+SENSOR_PATH = "/org/kde/ksystemstats1"
+SENSORS = {"cpu/all/usage": "cpu", "memory/physical/usedPercent": "ram", "gpu/all/usage": "gpu"}
+GPU_SENSOR = re.compile(r"gpu/(?!all/)[^/]+/usage")
+MAX_INBOX = 2 * 1024 ** 3
+CHUNK = 128 * 1024
+XML = f"""
+<node><interface name="{NAME}">
+<property name="State" type="s" access="read"/>
+<method name="Act"><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="s" direction="in"/></method>
+<method name="TakeText"><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
+</interface></node>
+"""
+
+
+def safe_name(name):
+    sensitive_names = {"credentials", "credentials.json", "authorized_keys", "known_hosts",
+                       "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "shadow", "machine-id", "fstab"}
+    return (bool(name) and not name.startswith(".") and len(name.encode()) <= 160
+            and all(char.isprintable() and char not in "/\\" for char in name)
+            and name.casefold() not in sensitive_names
+            and not name.casefold().endswith((".pem", ".key", ".p12", ".pfx", ".kdbx", ".ovpn", ".nmconnection")))
+
+
+def safe_source(path):
+    try:
+        source = Path(path).resolve(strict=True)
+        if not source.is_file() or not safe_name(source.name):
+            raise ValueError()
+        private_folders = {".ssh", ".gnupg", ".aws", ".docker", ".kube", ".pki", ".config", ".git",
+                           "keyrings", "etc", "sys", "proc", "dev"}
+        if any(part.casefold() in private_folders or part.casefold().startswith(".env") for part in source.parts):
+            raise ValueError()
+        return source
+    except (OSError, ValueError):
+        raise ValueError("Selecciona un archivo regular sin claves, credenciales ni configuración local.") from None
+
+
+def safe_text(text):
+    return isinstance(text, str) and "\x00" not in text and len(text.encode()) <= net.MAX_TEXT and not deny_text(text)
+
+
+def percentage(value):
+    return value if type(value) in (int, float) and 0 <= value <= 100 and math.isfinite(value) else None
+
+
+def numeric_readings(data):
+    return {name: percentage(data.get(name)) for name in SENSORS.values()}
+
+
+class Sensors:
+    def __init__(self, bus):
+        self.bus = bus
+        self.lock = RLock()
+        self.lease = 0
+        self.subscribed = False
+        self.values = {}
+        self.gpu_sensors = []
+        self.bus.signal_subscribe(SENSOR_SERVICE, SENSOR_SERVICE, "newSensorData", SENSOR_PATH, None,
+                                  Gio.DBusSignalFlags.NONE, self.changed)
+        self.bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                                  "/org/freedesktop/DBus", SENSOR_SERVICE, Gio.DBusSignalFlags.NONE, self.owner)
+
+    def call(self, method, callback=None):
+        sensor_ids = list(SENSORS) + self.gpu_sensors
+        self.bus.call(SENSOR_SERVICE, SENSOR_PATH, SENSOR_SERVICE, method, GLib.Variant("(as)", (sensor_ids,)),
+                      None, Gio.DBusCallFlags.NONE, 1500, None, callback)
+
+    def subscribe(self):
+        self.bus.call(SENSOR_SERVICE, SENSOR_PATH, SENSOR_SERVICE, "allSensors", None, None,
+                      Gio.DBusCallFlags.NONE, 1500, None, self.sensor_list)
+
+    def sensor_list(self, bus, result):
+        with self.lock:
+            if self.subscribed:
+                try:
+                    sensors = bus.call_finish(result).unpack()[0]
+                    self.gpu_sensors = [sensor for sensor in sensors if GPU_SENSOR.fullmatch(sensor)]
+                    self.call("subscribe", self.subscribed_reply)
+                except GLib.Error:
+                    self.subscribed = False
+
+    def changed(self, _bus, _sender, _path, _iface, _signal, parameters):
+        with self.lock:
+            if self.subscribed:
+                for sensor, value in parameters.unpack()[0]:
+                    if sensor in SENSORS or sensor in self.gpu_sensors:
+                        self.values[sensor] = (value, time.monotonic())
+
+    def owner(self, _bus, _sender, _path, _iface, _signal, parameters):
+        if parameters.unpack()[1]:
+            with self.lock:
+                self.subscribed = False
+                self.values.clear()
+                self.gpu_sensors = []
+
+    def subscribed_reply(self, bus, result):
+        try:
+            bus.call_finish(result)
+        except GLib.Error:
+            with self.lock:
+                self.subscribed = False
+                self.values.clear()
+
+    def read(self):
+        with self.lock:
+            now = time.monotonic()
+            self.lease = now + 12
+            if not self.subscribed:
+                self.subscribed = True
+                GLib.idle_add(self.subscribe)
+            current = {key: value for key, (value, stamp) in self.values.items() if now - stamp < 6}
+            readings = numeric_readings({name: current.get(sensor) for sensor, name in SENSORS.items()})
+            if not any(percentage(current.get(sensor)) is not None for sensor in self.gpu_sensors):
+                readings["gpu"] = None
+            return readings
+
+    def tick(self):
+        with self.lock:
+            if self.subscribed and time.monotonic() >= self.lease:
+                self.call("unsubscribe")
+                self.subscribed = False
+                self.values.clear()
+
+
+class Link:
+    def __init__(self, directory, sensor_read, *, address="0.0.0.0", port=net.PORT, interfaces=None):
+        self.directory = directory
+        self.inbox = directory / "inbox"
+        self.pem = directory / "identity.pem"
+        self.peers_path = directory / "peers.json"
+        self.id = net.identity(self.pem)
+        self.inbox.mkdir(mode=0o700, exist_ok=True)
+        for path in self.inbox.glob(".part-*"):
+            path.unlink(missing_ok=True)
+        self.address, self.port = address, port
+        self.interfaces = net.lan_interfaces() if interfaces is None else interfaces
+        self.sensor_read = sensor_read
+        self.lock = RLock()
+        self.closed = Event()
+        self.discovered = {}
+        self.connected = {}
+        self.metrics = {}
+        self.texts = {}
+        self.active_files = {}
+        self.events = {}
+        self.error = ""
+        self.avahi = set()
+        self.public_tls = net.tls(self.pem, server=True)
+        self.peers = core.read_json(self.peers_path, {})
+        self.permissions = {peer: {None: object()} for peer in self.peers}
+        self.server_tls = self.trust(self.peers)
+        self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="link-client")
+        self.jobs = set()
+        self.servers = []
+
+    def trust(self, peers):
+        return net.tls(self.pem, server=True, certificates=[peer["certificate"] for peer in peers.values()])
+
+    def update_peers(self, peers):
+        context = self.trust(peers)
+        core.write_json(self.peers_path, peers)
+        self.server_tls, self.peers = context, peers
+
+    def start(self):
+        try:
+            self.servers.append(net.Server(self.address, self.port, self, public=True))
+            self.servers.append(net.Server(self.address, self.port + 1, self))
+        except BaseException:
+            for server in self.servers:
+                server.server_close()
+            self.servers.clear()
+            raise
+        for server in self.servers:
+            Thread(target=server.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True).start()
+
+    def stop(self):
+        self.closed.set()
+        with self.lock:
+            for process in self.avahi:
+                if process.poll() is None:
+                    process.terminate()
+        for server in self.servers:
+            server.shutdown()
+            server.server_close()
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+    def watch_avahi(self, publish):
+        command = (["avahi-publish", "-s", self.id, net.SERVICE, str(self.port)] if publish else
+                   ["avahi-browse", "-prk", net.SERVICE])
+        while not self.closed.is_set():
+            try:
+                with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+                    # Separate children also lose their registrations when the systemd service exits.
+                    with self.lock:
+                        if self.closed.is_set():
+                            process.terminate()
+                        else:
+                            self.avahi.add(process)
+                    for line in process.stdout:
+                        if publish:
+                            continue
+                        event = net.browse_event(line)
+                        if event and event[0] != self.id:
+                            self.discovery_event(*event)
+                    with self.lock:
+                        self.avahi.discard(process)
+            except OSError:
+                pass
+            with self.lock:
+                if not publish:
+                    self.discovered.clear()
+            self.closed.wait(5)
+
+    def start_discovery(self):
+        for publish in (False, True):
+            Thread(target=self.watch_avahi, args=(publish,), daemon=True).start()
+
+    def discovery_event(self, peer, interface, endpoint):
+        with self.lock:
+            if endpoint:
+                if len(self.discovered) >= 80 and peer not in self.discovered and peer not in self.peers:
+                    return
+                self.discovered.setdefault(peer, {})[interface] = endpoint
+            elif peer in self.discovered:
+                self.discovered[peer].pop(interface, None)
+                if not self.discovered[peer]:
+                    self.discovered.pop(peer)
+                    self.connected.pop(peer, None)
+                    self.metrics.pop(peer, None)
+                    if peer not in self.peers:
+                        self.events.pop(peer, None)
+
+    def endpoints(self, peer):
+        return list(dict.fromkeys(entry for entry in self.discovered.get(peer, {}).values()
+                                  if net.on_link(self.interfaces, entry[0])))
+
+    def state(self):
+        with self.lock:
+            now = time.monotonic()
+            devices = []
+            for peer in sorted(self.peers.keys() | self.discovered.keys()):
+                endpoints = self.endpoints(peer)
+                saved = self.peers.get(peer)
+                if not (endpoints or saved):
+                    continue
+                status, stamp = self.connected.get(peer, ("", 0))
+                readings, sampled = self.metrics.get(peer, ({}, 0))
+                devices.append({
+                    "id": peer, "name": saved["name"] if saved else endpoints[0][2],
+                    "paired": saved is not None, "available": bool(endpoints),
+                    "allowed": saved["allowed"] if saved else [],
+                    "status": status if endpoints and now - stamp < 14 else "",
+                    "metrics": readings if endpoints and now - sampled < 14 else {},
+                    "hasText": peer in self.texts,
+                    "busy": any((action, peer) in self.jobs for action in ("pair", "sendText", "sendFile")),
+                    "event": self.events.get(peer, ""),
+                })
+            return {"id": self.id, "devices": devices, "discovery": len(self.avahi) == 2, "error": self.error}
+
+    def require(self, peer, cap=None, ticket=None):
+        allowed = self.peers.get(peer)
+        if (self.closed.is_set() or not allowed or (cap is not None and cap not in allowed["allowed"])
+                or (ticket is not None and ticket != self.ticket(peer, cap))):
+            raise net.Rejected(403, "El equipo receptor no ha autorizado esta capacidad.")
+        return allowed
+
+    def ticket(self, peer, cap):
+        tokens = self.permissions.get(peer, {})
+        return tokens.get(None), tokens.get(cap)
+
+    def pair(self, peer, code):
+        if code.replace("-", "").replace(" ", "").upper() != peer:
+            raise ValueError("El código no coincide con el que anuncia el equipo seleccionado.")
+        with self.lock:
+            endpoints = self.endpoints(peer)
+        for address, port, host in endpoints:
+            try:
+                cert = net.public_certificate(address, port, peer)
+                # Validate that the PEM can be installed before persisting it.
+                with self.lock:
+                    if peer not in self.peers and not self.closed.is_set():
+                        if len(self.peers) >= 32:
+                            raise ValueError("Se alcanzó el máximo de 32 equipos emparejados.")
+                        self.update_peers(self.peers | {peer: {"name": host, "certificate": cert, "allowed": []}})
+                        self.permissions[peer] = {None: object()}
+                return
+            except OSError:
+                continue
+        raise ValueError("El equipo no responde para emparejarse.")
+
+    def local(self, action, peer, value):
+        if not net.DEVICE.fullmatch(peer) or peer == self.id:
+            raise ValueError("Equipo inválido.")
+        with self.lock:
+            if action == "forget":
+                self.require(peer)
+                self.update_peers({key: info for key, info in self.peers.items() if key != peer})
+                self.permissions.pop(peer)
+                for cache in (self.texts, self.metrics, self.connected, self.events):
+                    cache.pop(peer, None)
+                return
+            if action in ("allow", "revoke"):
+                if value not in CAPABILITIES:
+                    raise ValueError("Capacidad inválida.")
+                saved = self.require(peer)
+                allowed = set(saved["allowed"])
+                allowed.add(value) if action == "allow" else allowed.discard(value)
+                self.update_peers(self.peers | {peer: saved | {"allowed": sorted(allowed)}})
+                if action == "revoke":
+                    self.permissions[peer][value] = object()
+                    if value == "clipboard":
+                        self.texts.pop(peer, None)
+                return
+            if action not in {"pair", "monitor", "sendText", "sendFile"}:
+                raise ValueError("Operación inválida.")
+            if action != "pair":
+                self.require(peer)
+            job = (action, peer)
+            if job in self.jobs and action == "monitor":
+                return
+            if job in self.jobs or len(self.jobs) >= (2 if action == "monitor" else 6):
+                raise ValueError("Hay otras operaciones en curso.")
+            self.jobs.add(job)
+            self.pool.submit(self.work, action, peer, value, self.ticket(peer, None))
+
+    def work(self, action, peer, value, ticket):
+        try:
+            if action == "pair":
+                self.pair(peer, value)
+                message = "Identidad verificada. Confirma el código también en el otro equipo."
+            elif action == "monitor":
+                try:
+                    result = self.request(peer, "GET", "/v1/metrics", ticket=ticket)
+                    readings = numeric_readings(result)
+                except net.Rejected as error:
+                    if error.code != 403:
+                        raise
+                    self.request(peer, "GET", "/v1/status", ticket=ticket)
+                    readings = {}
+                with self.lock:
+                    if peer in self.peers:
+                        self.metrics[peer] = (readings, time.monotonic())
+                        self.connected[peer] = ("online", time.monotonic())
+                return
+            elif action == "sendText":
+                if not safe_text(value):
+                    raise ValueError("Texto excluido por el filtro de privacidad o el límite de tamaño.")
+                self.request(peer, "GET", "/v1/clipboard", ticket=ticket)
+                self.request(peer, "POST", "/v1/clipboard", json.dumps(value, ensure_ascii=False).encode(),
+                             ticket=ticket)
+                message = "Texto entregado."
+            else:
+                self.send_file(peer, value, ticket)
+                message = "Archivo entregado."
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            if action == "monitor":
+                with self.lock:
+                    self.metrics.pop(peer, None)
+                    if peer in self.peers:
+                        self.connected[peer] = ("unreachable", time.monotonic())
+                return
+            message = str(error) if isinstance(error, ValueError) else "Se interrumpió la conexión con el equipo."
+        finally:
+            with self.lock:
+                self.jobs.discard((action, peer))
+        with self.lock:
+            if peer in self.peers or action == "pair":
+                self.events[peer] = message
+
+    def request(self, peer, method, path, body=None, headers=None, ticket=None):
+        with self.lock:
+            saved = self.require(peer, ticket=ticket)
+            endpoints = self.endpoints(peer)
+        if not endpoints:
+            raise ValueError("El equipo no aparece en la red local.")
+        with ExitStack() as stack:
+            for address, port, _ in endpoints:
+                try:
+                    connection = stack.enter_context(net.peer_connection(address, port + 1, self.pem,
+                                                                         saved["certificate"], peer))
+                    break
+                except OSError:
+                    continue
+            else:
+                raise ValueError("El otro equipo no responde o todavía no confirmó el emparejamiento.")
+            with self.lock:
+                self.require(peer, ticket=ticket)
+            connection.request(method, path, body=body, headers=headers or {})
+            response = connection.getresponse()
+            raw = response.read(net.MAX_JSON + 1)
+            if len(raw) > net.MAX_JSON:
+                raise ValueError("Respuesta demasiado grande.")
+            value = json.loads(raw)
+            if not isinstance(value, dict):
+                raise ValueError("Respuesta inválida.")
+            if response.status != 200:
+                raise net.Rejected(response.status, "La operación fue rechazada por el equipo receptor." if
+                                   response.status != 403 else "El equipo receptor no ha autorizado esta capacidad.")
+            return value
+
+    def take_text(self, peer):
+        with self.lock:
+            self.require(peer, "clipboard")
+            entry = self.texts.pop(peer, None)
+            return entry[0] if entry and entry[1] > time.monotonic() else ""
+
+    def send_file(self, peer, value, ticket=None):
+        source = safe_source(value)
+        self.request(peer, "GET", "/v1/file", ticket=ticket)
+        with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
+            info = os.fstat(file.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > net.MAX_FILE:
+                raise ValueError("El archivo debe ser regular y ocupar como máximo 512 MiB.")
+            # Stage a bounded, validated snapshot before sending bytes to a peer.
+            with tempfile.TemporaryFile(dir=self.directory) as staged:
+                self.copy_file(file, staged, info.st_size, peer, ticket=ticket)
+                staged.seek(0)
+                self.request(peer, "POST", "/v1/file", body=self.outgoing(staged, peer, ticket), headers={
+                    "Content-Length": str(info.st_size), "X-Niebla-Filename": quote(source.name, safe=""),
+                }, ticket=ticket)
+
+    def outgoing(self, file, peer, ticket):
+        deadline = time.monotonic() + 300
+        while chunk := file.read(CHUNK):
+            with self.lock:
+                self.require(peer, ticket=ticket)
+            if time.monotonic() > deadline:
+                raise ValueError("La transferencia agotó el tiempo disponible.")
+            yield chunk
+
+    def copy_file(self, source, target, remaining, peer, cap=None, ticket=None):
+        tail = ""
+        deadline = time.monotonic() + 300
+        while remaining:
+            with self.lock:
+                self.require(peer, cap, ticket)
+            if time.monotonic() > deadline:
+                raise ValueError("La transferencia agotó el tiempo disponible.")
+            raw = source.read1(min(CHUNK, remaining))
+            if not raw:
+                raise ValueError("Archivo incompleto.")
+            candidate = tail + raw.decode("utf-8", errors="replace")
+            if CREDENTIAL.search(candidate):
+                raise net.Rejected(422, "El archivo contiene indicios de credenciales o claves privadas.")
+            tail = candidate[-1024:]
+            target.write(raw)
+            remaining -= len(raw)
+
+    def receive_file(self, request, peer, ticket):
+        size = request.length(net.MAX_FILE)
+        name = unquote(request.headers.get("X-Niebla-Filename", ""), errors="strict")
+        if not safe_name(name):
+            raise net.Rejected(422, "Nombre de archivo excluido o inválido.")
+        with self.lock:
+            saved = self.require(peer, "files", ticket)
+            files = [file for file in self.inbox.iterdir() if not file.name.startswith(".")]
+            used = sum(file.stat().st_size for file in files if file.is_file())
+            if (len(files) + len(self.active_files) >= 128 or len(self.active_files) >= 3
+                    or used + sum(self.active_files.values()) + size > MAX_INBOX):
+                raise net.Rejected(507, "La bandeja de archivos está llena u ocupada.")
+            token = uuid.uuid4().hex
+            self.active_files[token] = size
+        try:
+            with tempfile.NamedTemporaryFile(dir=self.inbox, prefix=".part-", delete=False) as output:
+                temp = Path(output.name)
+                try:
+                    self.copy_file(request.rfile, output, size, peer, "files", ticket)
+                    output.flush()
+                    with self.lock:
+                        self.require(peer, "files", ticket)
+                        try:
+                            os.link(temp, self.inbox / name)
+                        except FileExistsError:
+                            os.link(temp, self.inbox / f"{token[:12]}-{name}")
+                        self.events[peer] = f"Archivo recibido de {saved['name']}: {name}"
+                finally:
+                    temp.unlink(missing_ok=True)
+        finally:
+            with self.lock:
+                self.active_files.pop(token, None)
+        return {}
+
+    def remote(self, request, peer, method):
+        actions = {("GET", "/v1/status"): None, ("GET", "/v1/metrics"): "metrics",
+                   ("GET", "/v1/clipboard"): "clipboard", ("POST", "/v1/clipboard"): "clipboard",
+                   ("GET", "/v1/file"): "files",
+                   ("POST", "/v1/file"): "files"}
+        try:
+            cap = actions[(method, request.path)]
+        except KeyError:
+            raise net.Rejected(404, "Operación desconocida.") from None
+        with self.lock:
+            self.require(peer, cap)
+            ticket = self.ticket(peer, cap)
+            if cap == "metrics":
+                return self.sensor_read()
+        if cap == "clipboard" and method == "POST":
+            text = request.json_body()
+            if not safe_text(text):
+                raise net.Rejected(422, "Texto excluido por el filtro de privacidad o el límite de tamaño.")
+            with self.lock:
+                self.require(peer, cap, ticket)
+                self.texts[peer] = (text, time.monotonic() + 300)
+                self.events[peer] = "Texto recibido. Puedes copiarlo durante cinco minutos."
+        if cap == "files" and method == "POST":
+            return self.receive_file(request, peer, ticket)
+        return {}
+
+
+class Session:
+    def __init__(self):
+        self.loop = GLib.MainLoop()
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        self.sensors = Sensors(self.bus)
+        self.link = Link(core.STATE / "link", self.sensors.read)
+        self.introspection = Gio.DBusNodeInfo.new_for_xml(XML)
+        self.bus.register_object(PATH, self.introspection.interfaces[0], self.dispatch, self.property, None)
+        self.previous = ""
+        self.refresh_count = 0
+        self.exit_code = 0
+        self.owner = Gio.bus_own_name_on_connection(self.bus, NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
+                                                    self.ready, self.lost)
+
+    def ready(self, *_args):
+        try:
+            self.link.start()
+        except OSError as error:
+            self.link.error = f"No se pudieron abrir los puertos de Niebla Link: {error.strerror}"
+            self.tick()
+            return
+        self.link.start_discovery()
+        GLib.timeout_add_seconds(1, self.tick)
+        self.tick()
+
+    def lost(self, *_args):
+        self.exit_code = 1
+        self.loop.quit()
+
+    def tick(self):
+        self.refresh_count += 1
+        if self.refresh_count % 5 == 0:
+            try:
+                self.link.interfaces = net.lan_interfaces()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                self.link.interfaces = ()
+        with self.link.lock:
+            now = time.monotonic()
+            self.link.texts = {peer: entry for peer, entry in self.link.texts.items() if entry[1] > now}
+        self.sensors.tick()
+        state = self.encode()
+        if state != self.previous:
+            self.previous = state
+            self.bus.emit_signal(None, PATH, PROPERTIES, "PropertiesChanged",
+                                 GLib.Variant("(sa{sv}as)", (NAME, {"State": GLib.Variant("s", state)}, [])))
+        return GLib.SOURCE_CONTINUE
+
+    def encode(self):
+        return json.dumps(self.link.state(), ensure_ascii=False, separators=(",", ":"))
+
+    def property(self, *_args):
+        return GLib.Variant("s", self.encode())
+
+    def dispatch(self, _bus, _sender, _path, _iface, method, parameters, reply):
+        try:
+            if method == "TakeText":
+                reply.return_value(GLib.Variant("(s)", (self.link.take_text(*parameters.unpack()),)))
+            else:
+                self.link.local(*parameters.unpack())
+                reply.return_value(None)
+        except (OSError, ValueError) as error:
+            reply.return_dbus_error(f"{NAME}.Error", str(error))
+
+    def quit(self):
+        self.loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    def run(self):
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.quit)
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self.quit)
+        try:
+            self.loop.run()
+        finally:
+            self.link.stop()
+            Gio.bus_unown_name(self.owner)
+        return self.exit_code
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    raise SystemExit(Session().run())

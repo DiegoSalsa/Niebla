@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: MIT
+from ipaddress import IPv4Interface
+import json
+from pathlib import Path
+import socket
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
+
+import niebla_link as link
+import niebla_link_transport as net
+
+
+def available_ports():
+    with socket.socket() as public, socket.socket() as private:
+        public.bind(("0.0.0.0", 0))
+        port = public.getsockname()[1]
+        private.bind(("0.0.0.0", port + 1))
+        return port
+
+
+class LinkTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.port = available_ports()
+        self.a = self.start("a", "127.0.0.2")
+        self.b = self.start("b", "127.0.0.3")
+        self.advertise()
+
+    def start(self, name, address):
+        node = link.Link(self.root / name, lambda: link.numeric_readings({"cpu": 0, "ram": 25.5}),
+                         address=address, port=self.port, interfaces=[IPv4Interface(f"{address}/8")])
+        node.start()
+        self.addCleanup(node.stop)
+        return node
+
+    def advertise(self):
+        self.a.discovery_event(self.b.id, "lan", (self.b.address, self.port, "B"))
+        self.b.discovery_event(self.a.id, "lan", (self.a.address, self.port, "A"))
+
+    def pair(self):
+        self.a.pair(self.b.id, self.b.id)
+        self.b.pair(self.a.id, self.a.id)
+
+    def test_mutual_trust_and_permissions(self):
+        with self.assertRaises(ValueError):
+            self.a.pair(self.b.id, self.a.id)
+        self.a.pair(self.b.id, self.b.id)
+        with self.assertRaises((OSError, ValueError)):
+            self.a.request(self.b.id, "GET", "/v1/status")
+        self.b.pair(self.a.id, self.a.id)
+        self.a.request(self.b.id, "GET", "/v1/status")
+        for path in ("/v1/clipboard", "/v1/file", "/v1/metrics"):
+            with self.assertRaises(net.Rejected) as denied:
+                self.a.request(self.b.id, "GET", path)
+            self.assertEqual(denied.exception.code, 403)
+        self.b.local("allow", self.a.id, "metrics")
+        readings = self.a.request(self.b.id, "GET", "/v1/metrics")
+        self.assertEqual(readings, {"cpu": 0, "ram": 25.5, "gpu": None})
+        self.b.local("revoke", self.a.id, "metrics")
+        with self.assertRaises(net.Rejected):
+            self.a.request(self.b.id, "GET", "/v1/metrics")
+        self.b.local("forget", self.a.id, "")
+        with self.assertRaises((OSError, ValueError)):
+            self.a.request(self.b.id, "GET", "/v1/status")
+
+    def test_clipboard_is_bidirectional_ephemeral_and_filtered(self):
+        self.pair()
+        value = "Texto público con acentos y un salto.\n"
+        for sender, receiver in ((self.a, self.b), (self.b, self.a)):
+            receiver.local("allow", sender.id, "clipboard")
+            sender.request(receiver.id, "POST", "/v1/clipboard", json.dumps(value).encode())
+            self.assertEqual(receiver.take_text(sender.id), value)
+            self.assertEqual(receiver.take_text(sender.id), "")
+            with self.assertRaises(net.Rejected) as denied:
+                sender.request(receiver.id, "POST", "/v1/clipboard", b'"api_key=dummy"')
+            self.assertEqual(denied.exception.code, 422)
+            self.assertEqual(receiver.take_text(sender.id), "")
+            sender.request(receiver.id, "POST", "/v1/clipboard", json.dumps(value).encode())
+            receiver.local("revoke", sender.id, "clipboard")
+            receiver.local("allow", sender.id, "clipboard")
+            self.assertEqual(receiver.take_text(sender.id), "")
+
+    def test_files_are_complete_and_never_overwrite(self):
+        self.pair()
+        self.b.local("allow", self.a.id, "files")
+        source = self.root / "medición.dat"
+        data = bytes(range(256)) * 1300
+        source.write_bytes(data)
+        self.a.send_file(self.b.id, str(source))
+        self.a.send_file(self.b.id, str(source))
+        self.assertEqual((self.b.inbox / source.name).read_bytes(), data)
+        self.assertEqual([file.read_bytes() for file in self.b.inbox.iterdir()], [data, data])
+        source.write_bytes(b"-----BEGIN PRIVATE KEY-----")
+        with self.assertRaises(net.Rejected):
+            self.a.send_file(self.b.id, str(source))
+        self.assertEqual(len(list(self.b.inbox.iterdir())), 2)
+
+    def test_authorization_survives_disconnect_but_readings_clear(self):
+        self.pair()
+        self.b.local("allow", self.a.id, "metrics")
+        self.a.request(self.b.id, "GET", "/v1/metrics")
+        self.a.discovery_event(self.b.id, "lan", None)
+        self.assertFalse(self.a.state()["devices"][0]["available"])
+        with self.assertRaises(ValueError):
+            self.a.request(self.b.id, "GET", "/v1/metrics")
+        previous_id = self.b.id
+        self.b.stop()
+        self.b = self.start("b", "127.0.0.3")
+        self.advertise()
+        self.assertEqual(self.b.id, previous_id)
+        self.assertEqual(self.a.request(self.b.id, "GET", "/v1/metrics")["ram"], 25.5)
+
+
+if __name__ == "__main__":
+    unittest.main()
