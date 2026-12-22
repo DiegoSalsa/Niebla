@@ -312,6 +312,18 @@ ColumnLayout {
             }
             ColumnLayout {
                 Layout.fillWidth: true
+                visible: link.selected?.paired === true
+                C.Label { text: qsTr("Distribución de pantallas"); font.weight: Font.DemiBold }
+                C.Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Arrastra los equipos para unir sus bordes en la distribución local.") }
+                LinkDesktopLayout {
+                    arrangement: link.desktop.layout || []
+                    ownId: link.state.id || ""
+                    devices: link.devices
+                    onPlaced: (peer, x, y) => link.act("desktopLayout", peer, JSON.stringify({x: x, y: y}))
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
                 visible: link.selected?.paired === true && (link.selected?.allowed || []).includes("settings")
                 C.Label { text: qsTr("Sincronización de Niebla"); font.weight: Font.DemiBold }
                 Repeater {
