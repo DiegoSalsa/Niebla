@@ -11,6 +11,8 @@ Niebla Link conecta equipos con Fedora KDE Plasma 45 y Wayland en una misma LAN 
 
 El instalador registra un servicio de usuario de systemd ligado a la sesión gráfica. La habilitación se conserva al iniciar sesión. Al apagar el módulo se cierran las escuchas y se retira el anuncio. Las identidades emparejadas se conservan para la siguiente activación.
 
+Link complementa Avahi con consultas mDNS IPv4 desde puertos efímeros para recibir respuestas unicast si la red pierde las respuestas multicast. Los equipos descubiertos por este mecanismo siguen el mismo procedimiento de emparejamiento y verificación del certificado.
+
 ## Capacidades
 
 - **Portapapeles.** Pulsa **Enviar portapapeles** con el texto ya copiado y revísalo en el diálogo. El otro equipo puede pulsar **Copiar texto recibido** durante cinco minutos. El envío funciona en ambos sentidos y admite texto UTF-8 de hasta 64 KiB. Los textos marcados como sensibles y los patrones de credenciales conocidos quedan excluidos. Cada envío requiere confirmación porque un filtro de texto no puede reconocer todos los secretos.

@@ -3,6 +3,7 @@ from ipaddress import IPv4Interface
 import json
 from pathlib import Path
 import socket
+import struct
 import sys
 import tempfile
 from threading import Event
@@ -13,6 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
 
 import niebla_link as link
+import niebla_link_discovery as discovery
 import niebla_link_transport as net
 
 
@@ -22,6 +24,26 @@ def available_ports():
         port = public.getsockname()[1]
         private.bind(("0.0.0.0", port + 1))
         return port
+
+
+class DiscoveryTest(unittest.TestCase):
+    def test_unicast_dns_sd_requires_the_advertised_ipv4_address(self):
+        identity = "A" * 52
+        question = discovery.WIRE_NAME + struct.pack("!HH", 12, 1)
+        instance = bytes([len(identity)]) + identity.encode() + b"\xc0\x0c"
+        host = b"\x02pc\x05local\0"
+
+        def record(name, kind, data):
+            return name + struct.pack("!HHIH", kind, 1, 10, len(data)) + data
+
+        response = (struct.pack("!6H", 143, 0x8400, 1, 3, 0, 0) + question
+                    + record(b"\xc0\x0c", 12, instance)
+                    + record(instance, 33, struct.pack("!HHH", 0, 0, 42771) + host)
+                    + record(host, 1, socket.inet_aton("192.0.2.9")))
+        self.assertEqual(discovery.parse_reply(response, 143, "192.0.2.9"),
+                         [(identity, "pc.local", "192.0.2.9", 42771)])
+        self.assertEqual(discovery.parse_reply(response, 143, "192.0.2.10"), [])
+        self.assertEqual(discovery.parse_reply(response, 144, "192.0.2.9"), [])
 
 
 class LinkTest(unittest.TestCase):

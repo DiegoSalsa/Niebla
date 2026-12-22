@@ -21,6 +21,7 @@ import uuid
 from gi.repository import Gio, GLib, GLibUnix
 
 import niebla_core as core
+import niebla_link_discovery as discovery
 import niebla_link_transport as net
 from niebla_privacy import CREDENTIAL, deny_text
 
@@ -241,12 +242,42 @@ class Link:
                 pass
             with self.lock:
                 if not publish:
-                    self.discovered.clear()
+                    for peer, endpoints in tuple(self.discovered.items()):
+                        for interface in tuple(endpoints):
+                            if isinstance(interface, str):
+                                self.discovery_event(peer, interface, None)
             self.closed.wait(5)
+
+    def watch_unicast(self):
+        seen = {}
+        while not self.closed.is_set():
+            interfaces = self.interfaces
+            for interface in interfaces:
+                if self.closed.is_set():
+                    return
+                marker = ("unicast", interface.ip)
+                try:
+                    for peer, host, address, port in discovery.query(interface):
+                        if peer == self.id or self.closed.is_set():
+                            continue
+                        with self.lock:
+                            self.discovery_event(peer, marker, (address, port, host.removesuffix(".local")))
+                            if marker in self.discovered.get(peer, {}):
+                                seen[peer, marker] = time.monotonic()
+                except OSError:
+                    continue
+            active = {("unicast", interface.ip) for interface in interfaces}
+            now = time.monotonic()
+            for (peer, marker), stamp in tuple(seen.items()):
+                if marker not in active or now - stamp > 15:
+                    self.discovery_event(peer, marker, None)
+                    del seen[peer, marker]
+            self.closed.wait(3)
 
     def start_discovery(self):
         for publish in (False, True):
             Thread(target=self.watch_avahi, args=(publish,), daemon=True).start()
+        Thread(target=self.watch_unicast, daemon=True).start()
 
     def discovery_event(self, peer, interface, endpoint):
         with self.lock:
