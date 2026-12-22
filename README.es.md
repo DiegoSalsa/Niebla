@@ -22,6 +22,10 @@ cd Niebla
 
 Consulta la [lista de dependencias para Fedora](docs/install.md#fedora-dependencies) y la [configuración de ciudad](docs/install.md#city-and-weather). Más abajo están la [instalación por componentes](#instalar-y-recuperar) y las [instrucciones de recuperación](#copias-de-seguridad).
 
+## Niebla Link
+
+El módulo opcional conecta equipos Linux en la misma red local. Permite emparejarlos, enviar texto del portapapeles y archivos, y consultar CPU, RAM y GPU con permisos por equipo. [Instalación y uso de Niebla Link](docs/niebla-link.md)
+
 ## Instala Niebla con tu agente
 
 **Copia el bloque completo y pégalo en un agente con acceso a tu equipo y a tu sesión gráfica.** Incluye el escritorio de Niebla 1.4, el clima y el horario solar de tu ciudad, las herramientas de desarrollo, Firefox, la música y el arranque opcional. El agente ejecuta, comprueba y documenta el resultado en una sola intervención. Tú decides sobre las autorizaciones de administrador, las cuentas y el reinicio.

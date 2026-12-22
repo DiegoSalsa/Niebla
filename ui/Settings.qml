@@ -16,7 +16,7 @@ C.ApplicationWindow {
     property string note: ""
     property string diagnostic: ""
     property var saved: []
-    readonly property var pages: [qsTr("Apariencia"), qsTr("Escritorio"), qsTr("Comportamiento"), qsTr("Rendimiento"), qsTr("Sistema"), qsTr("Perfiles")]
+    readonly property var pages: [qsTr("Apariencia"), qsTr("Escritorio"), qsTr("Comportamiento"), qsTr("Rendimiento"), qsTr("Sistema"), qsTr("Perfiles"), qsTr("Niebla Link")]
     readonly property var profileKeys: ["desarrollo", "cotidiano", "concentracion", "ahorro"]
     readonly property var modeKeys: ["solar", "clock", "dawn", "day", "dusk", "night"]
     readonly property bool hasBattery: batteryDevice.properties.IsPresent === true && batteryDevice.properties.Type === 2
@@ -74,7 +74,7 @@ C.ApplicationWindow {
                 Loader {
                     width: scroller.availableWidth - 3
                     sourceComponent: [
-                        appearance, desktop, behavior, performance, system, profiles
+                        appearance, desktop, behavior, performance, system, profiles, link
                     ][window.section]
                 }
             }
@@ -83,6 +83,10 @@ C.ApplicationWindow {
                 color: "#e5c9ff"; wrapMode: Text.Wrap; font.pixelSize: 12
             }
         }
+    }
+    Component {
+        id: link
+        LinkSettings { settings: backend }
     }
     Component {
         id: appearance

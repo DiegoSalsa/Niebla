@@ -41,6 +41,8 @@ SUITE_SERVICES = {
     "org.niebla.Media": core.HOME / ".local/libexec/niebla-media.py",
 }
 LIBEXEC = core.HOME / ".local/libexec"
+LINK_UNIT = core.CONFIG / "systemd/user" / core.LINK_UNIT
+LINK_SESSION = core.CONFIG / "systemd/user/graphical-session.target.d/40-niebla-link.conf"
 
 
 def package_target(asset):
@@ -62,6 +64,7 @@ def managed():
     files.append(core.NIEBLA / "active.json")
     files.append(core.NIEBLA / "local.json")
     files.append(core.NIEBLA / "weather.json")
+    files.extend((core.LINK_ENABLED, LINK_UNIT, LINK_SESSION))
     files.extend(package_target(path) for category in ("plasma", "kwin") for path in (ROOT / category).iterdir() if path.is_dir())
     files.extend(LIBEXEC / name for name in LIBEXEC_ASSETS)
     files.extend(core.DATA / "applications" / (name + ".desktop") for name in (*APPS, "niebla-settings", "niebla-clipboard"))
@@ -121,6 +124,12 @@ def restore(name, archive=True):
             raise ValueError("Ruta de recuperación ajena a Niebla")
     if archive:
         print("Estado previo archivado:", backup())
+    if LINK_UNIT.exists():
+        core.command("systemctl", "--user", "stop", core.LINK_UNIT)
+    # Snapshots made before Link have no entries for its installed files.
+    if not any(entry["path"] == str(LINK_UNIT) for entry in entries):
+        for path in (core.LINK_ENABLED, LINK_UNIT, LINK_SESSION):
+            path.unlink(missing_ok=True)
     for entry in entries:
         path = Path(entry["path"])
         flag = entry["asset"]
@@ -130,6 +139,9 @@ def restore(name, archive=True):
             path.unlink()
         elif path.is_dir():
             shutil.rmtree(path)
+    core.command("systemctl", "--user", "daemon-reload")
+    if LINK_UNIT.exists() and core.LINK_ENABLED.exists():
+        core.command("systemctl", "--user", "start", core.LINK_UNIT)
     core.command("systemctl", "--user", "restart", "plasma-plasmashell.service", timeout=15)
     core.command("systemctl", "--user", "stop", "plasma-krunner.service", check=False)
     core.kwin("reconfigure")
@@ -167,6 +179,31 @@ def text(path, content, mode=0o644):
         temporary.write_text(content)
         temporary.chmod(mode)
         temporary.replace(path)
+
+
+def install_link():
+    def unit_path(path):
+        return '"' + str(path).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+    text(LINK_UNIT, f"""[Unit]
+Description=Niebla Link
+PartOf=graphical-session.target
+ConditionPathExists={str(core.LINK_ENABLED).replace("%", "%%")}
+
+[Service]
+Type=dbus
+BusName=org.niebla.Link
+ExecStart=/usr/bin/python3 {unit_path(DEST / "services/niebla_link.py")}
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=8
+""")
+    text(LINK_SESSION, f"[Unit]\nWants={core.LINK_UNIT}\n")
+    core.command("systemctl", "--user", "daemon-reload")
+    if core.LINK_ENABLED.exists():
+        core.command("systemctl", "--user", "try-restart", core.LINK_UNIT)
 
 
 def register_shortcut():
@@ -252,6 +289,7 @@ def install(args, snapshot=None):
     for name, file in SUITE_SERVICES.items():
         exec_command = f'/usr/bin/python3 "{file}"'
         text(core.DATA / "dbus-1/services" / (name + ".service"), f"[D-BUS Service]\nName={name}\nExec={exec_command}\n")
+    install_link()
     copy(ROOT / "services/org.kde.niebla-spotlight.desktop", core.DATA / "krunner/dbusplugins/org.kde.niebla-spotlight.desktop")
     commands = {
         "niebla-settings": f'exec /usr/bin/python3 "{DEST}/services/application.py" "$@"',

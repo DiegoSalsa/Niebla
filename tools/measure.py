@@ -12,7 +12,7 @@ import time
 from collections import defaultdict
 
 KEEP = {"plasmashell", "kwin_wayland", "krunner", "swiftify", "soloist", "cava"}
-SUITE = {"niebla-sistema.py", "niebla-media.py", "spotlight.py", "application.py"}
+SUITE = {"niebla-sistema.py", "niebla-media.py", "niebla_link.py", "spotlight.py", "application.py"}
 
 def sample():
     output = {}

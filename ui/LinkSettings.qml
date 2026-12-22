@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: MIT
+import QtQuick
+import QtQuick.Controls as C
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import org.kde.plasma.workspace.dbus as DBus
+import "../plasma/local.niebla.control/contents/ui" as Control
+
+ColumnLayout {
+    id: link
+    required property var settings
+    spacing: 9
+
+    readonly property string service: "org.niebla.Link"
+    readonly property string path: "/org/niebla/Link"
+    readonly property var state: decode(status.properties.State)
+    readonly property var devices: state.devices || []
+    readonly property var selected: devices.find(device => device.id === selectedId)
+    property string selectedId
+    property bool enabledByUser: settings.linkEnabled()
+    property string notice
+
+    function decode(value) {
+        try { return JSON.parse(value || "{}"); }
+        catch (error) { return {}; }
+    }
+
+    function call(member, args, done) {
+        DBus.SessionBus.asyncCall({service: service, path: path, iface: service, member: member,
+                                   signature: member === "Act" ? "sss" : "s", arguments: args},
+            function (reply) { if (done) done(reply); },
+            function (error) { link.notice = error.message || qsTr("No se pudo contactar a Niebla Link."); });
+    }
+
+    function act(action, device, value) {
+        notice = "";
+        call("Act", [action, device, value ?? ""]);
+    }
+
+    function connectionText(device) {
+        if (!device.available) return qsTr("Fuera de línea");
+        if (!device.paired) return qsTr("Disponible para emparejar");
+        if (device.status === "online") return qsTr("Conexión verificada");
+        if (device.status === "unreachable") return qsTr("Sin conexión autenticada");
+        return qsTr("Visible en la red");
+    }
+
+    function reading(name) {
+        const value = selected?.metrics?.[name];
+        return typeof value === "number" ? value : NaN;
+    }
+
+    Connections {
+        target: link.settings
+        function onLinkChanged() { link.enabledByUser = link.settings.linkEnabled(); }
+    }
+
+    DBus.Properties {
+        id: status
+        service: link.service
+        path: link.path
+        iface: link.service
+    }
+
+    Timer {
+        interval: 4000
+        repeat: true
+        triggeredOnStart: true
+        running: link.enabledByUser && link.selected?.paired === true && link.selected.available
+        onTriggered: link.call("Act", ["monitor", link.selectedId, ""])
+    }
+    onSelectedIdChanged: {
+        if (selected?.paired && selected.available)
+            call("Act", ["monitor", selectedId, ""]);
+    }
+
+    SettingRow {
+        title: qsTr("Activar Niebla Link")
+        detail: qsTr("Conectar equipos Niebla en la misma red local")
+        toggle: true
+        value: link.enabledByUser
+        onSwitched: value => {
+            link.notice = "";
+            link.settings.toggleLink(value);
+            link.enabledByUser = link.settings.linkEnabled();
+        }
+    }
+
+    C.Label {
+        Layout.fillWidth: true
+        visible: link.enabledByUser && (!link.state.id || !link.state.discovery || !!link.state.error)
+        text: link.state.error || (!link.state.id ? qsTr("El servicio no está disponible.")
+                                                 : qsTr("Avahi no está disponible para descubrir equipos."))
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+    }
+
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: link.enabledByUser && !!link.state.id
+        spacing: 8
+
+        C.Label { text: qsTr("Código de este equipo"); font.weight: Font.DemiBold }
+        C.TextField {
+            Layout.fillWidth: true
+            readOnly: true
+            selectByMouse: true
+            font.family: "monospace"
+            Accessible.name: qsTr("Código de este equipo")
+            text: link.state.id || ""
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            C.Label {
+                Layout.fillWidth: true
+                text: qsTr("Equipos")
+                font.weight: Font.DemiBold
+            }
+            C.Button {
+                text: qsTr("Archivos recibidos")
+                icon.name: "folder-download"
+                onClicked: link.settings.openLinkInbox()
+            }
+        }
+        C.Label {
+            Layout.fillWidth: true
+            visible: link.devices.length === 0
+            text: qsTr("Activa Niebla Link en otro equipo conectado a la misma red.")
+            wrapMode: Text.Wrap
+        }
+        Repeater {
+            model: link.devices
+            SettingRow {
+                required property var modelData
+                title: modelData.name || qsTr("Equipo Niebla")
+                detail: link.connectionText(modelData) + " · " + modelData.id.slice(0, 8)
+                action: modelData.id === link.selectedId ? qsTr("Seleccionado") : qsTr("Seleccionar")
+                onActivated: link.selectedId = modelData.id
+            }
+        }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: !!link.selected
+            spacing: 8
+
+            RowLayout {
+                Layout.fillWidth: true
+                C.Label {
+                    Layout.fillWidth: true
+                    text: link.selected?.name || ""
+                    textFormat: Text.PlainText
+                    font.pixelSize: 18
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+                C.Button {
+                    visible: link.selected?.paired !== true
+                    enabled: link.selected?.available === true && !link.selected.busy
+                    text: qsTr("Emparejar")
+                    onClicked: {
+                        pairing.peer = link.selectedId;
+                        peerCode.clear();
+                        pairing.open();
+                    }
+                }
+                C.Button {
+                    visible: link.selected?.paired === true
+                    text: qsTr("Olvidar equipo")
+                    onClicked: {
+                        forgetting.peer = link.selectedId;
+                        forgetting.open();
+                    }
+                }
+            }
+
+            C.Label {
+                visible: link.selected?.paired === true
+                text: qsTr("Permitir a este equipo")
+                font.weight: Font.DemiBold
+            }
+            Repeater {
+                model: [
+                    { key: "clipboard", name: qsTr("Enviar texto a mi portapapeles") },
+                    { key: "files", name: qsTr("Enviarme archivos") },
+                    { key: "metrics", name: qsTr("Consultar mi CPU, RAM y GPU") }
+                ]
+                SettingRow {
+                    required property var modelData
+                    visible: link.selected?.paired === true
+                    title: modelData.name
+                    toggle: true
+                    value: (link.selected?.allowed || []).includes(modelData.key)
+                    onSwitched: allowed => link.act(allowed ? "allow" : "revoke", link.selectedId, modelData.key)
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: link.selected?.paired === true
+                C.Button {
+                    Layout.fillWidth: true
+                    enabled: link.selected?.status === "online" && !link.selected.busy
+                    text: qsTr("Enviar portapapeles")
+                    onClicked: {
+                        clipPreview.preview = link.settings.linkClipboardText();
+                        if (clipPreview.preview) {
+                            clipPreview.peer = link.selectedId;
+                            clipPreview.open();
+                        }
+                    }
+                }
+                C.Button {
+                    Layout.fillWidth: true
+                    enabled: link.selected?.status === "online" && !link.selected.busy
+                    text: qsTr("Enviar archivo")
+                    onClicked: {
+                        files.peer = link.selectedId;
+                        files.open();
+                    }
+                }
+            }
+            C.Button {
+                visible: link.selected?.hasText === true
+                text: qsTr("Copiar texto recibido")
+                onClicked: link.call("TakeText", [link.selectedId], function(text) {
+                    link.settings.linkCopyText(text);
+                })
+            }
+            C.Label {
+                Layout.fillWidth: true
+                visible: !!text
+                text: link.notice || link.selected?.event || ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+
+            C.Label {
+                visible: link.selected?.paired === true
+                text: qsTr("Monitorización remota")
+                font.weight: Font.DemiBold
+            }
+            C.Label {
+                Layout.fillWidth: true
+                visible: link.selected?.status === "online" && Object.keys(link.selected.metrics).length === 0
+                text: qsTr("El otro equipo debe autorizar la consulta de métricas.")
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: link.selected?.paired === true
+                Control.HardwareMetric {
+                    Layout.fillWidth: true
+                    name: qsTr("CPU"); symbol: "cpu-symbolic"; tint: "#c3a0f3"
+                    value: link.reading("cpu")
+                }
+                Control.HardwareMetric {
+                    Layout.fillWidth: true
+                    name: qsTr("RAM"); symbol: "memory-symbolic"; tint: "#a6bffd"
+                    value: link.reading("ram")
+                }
+                Control.HardwareMetric {
+                    Layout.fillWidth: true
+                    name: qsTr("GPU"); symbol: "video-display-symbolic"; tint: "#a9dbce"
+                    value: link.reading("gpu")
+                }
+            }
+        }
+    }
+
+    C.Dialog {
+        id: pairing
+        property string peer
+        parent: C.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(480, parent.width - 36)
+        modal: true
+        title: qsTr("Verificar identidad")
+        standardButtons: C.Dialog.Ok | C.Dialog.Cancel
+        onAccepted: link.act("pair", peer, peerCode.text)
+        onClosed: peerCode.clear()
+        ColumnLayout {
+            anchors.fill: parent
+            C.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Escribe el código que aparece en Niebla Link en el otro equipo. Confirma también el código de este equipo desde allí.")
+            }
+            C.TextField {
+                id: peerCode
+                Layout.fillWidth: true
+                placeholderText: qsTr("Código del otro equipo")
+                Accessible.name: placeholderText
+                maximumLength: 70
+                font.family: "monospace"
+            }
+        }
+    }
+
+    C.Dialog {
+        id: forgetting
+        property string peer
+        parent: C.Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: qsTr("Olvidar equipo")
+        standardButtons: C.Dialog.Ok | C.Dialog.Cancel
+        onAccepted: link.act("forget", peer)
+        C.Label { text: qsTr("Se revocarán todos los permisos de este equipo.") }
+    }
+
+    C.Dialog {
+        id: clipPreview
+        property string peer
+        property string preview
+        parent: C.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(480, parent.width - 36)
+        modal: true
+        title: qsTr("Revisar el texto antes de enviarlo")
+        standardButtons: C.Dialog.Ok | C.Dialog.Cancel
+        onAccepted: link.act("sendText", peer, preview)
+        onClosed: preview = ""
+        C.ScrollView {
+            implicitHeight: 170
+            C.TextArea {
+                readOnly: true
+                text: clipPreview.preview
+                textFormat: TextEdit.PlainText
+                wrapMode: TextEdit.Wrap
+            }
+        }
+    }
+
+    FileDialog {
+        id: files
+        property string peer
+        title: qsTr("Selecciona un archivo para enviar")
+        onAccepted: link.act("sendFile", peer, link.settings.localPath(selectedFile))
+    }
+}
