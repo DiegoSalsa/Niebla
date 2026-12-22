@@ -12,6 +12,7 @@ import re
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 from threading import Event, RLock, Thread
 import time
@@ -23,13 +24,14 @@ from gi.repository import Gio, GLib, GLibUnix
 import niebla_core as core
 import niebla_link_discovery as discovery
 import niebla_link_settings as settings_sync
+import niebla_link_terminal as terminal
 import niebla_link_transport as net
 from niebla_privacy import CREDENTIAL, deny_text
 
 NAME = "org.niebla.Link"
 PATH = "/org/niebla/Link"
 PROPERTIES = "org.freedesktop.DBus.Properties"
-CAPABILITIES = {"clipboard", "files", "metrics", "settings"}
+CAPABILITIES = {"clipboard", "files", "metrics", "settings", "terminal"}
 SENSOR_SERVICE = "org.kde.ksystemstats1"
 SENSOR_PATH = "/org/kde/ksystemstats1"
 SENSORS = {"cpu/all/usage": "cpu", "memory/physical/usedPercent": "ram", "gpu/all/usage": "gpu"}
@@ -43,6 +45,8 @@ XML = f"""
 <method name="Act"><arg type="s" direction="in"/><arg type="s" direction="in"/>
 <arg type="s" direction="in"/></method>
 <method name="TakeText"><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
+<method name="Terminal"><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="s" direction="in"/><arg type="s" direction="out"/></method>
 </interface></node>
 """
 
@@ -185,8 +189,10 @@ class Link:
         self.permissions = {peer: {None: object()} for peer in self.peers}
         self.settings = settings_sync.SettingsSync(directory)
         self.settings_due = {}
+        self.terminals = terminal.Terminals()
         self.server_tls = self.trust(self.peers)
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="link-client")
+        self.terminal_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="link-terminal")
         self.jobs = set()
         self.servers = []
 
@@ -216,10 +222,12 @@ class Link:
             for process in self.avahi:
                 if process.poll() is None:
                     process.terminate()
+        self.terminals.close_peer()
         for server in self.servers:
             server.shutdown()
             server.server_close()
         self.pool.shutdown(wait=False, cancel_futures=True)
+        self.terminal_pool.shutdown(wait=False, cancel_futures=True)
 
     def watch_avahi(self, publish):
         command = (["avahi-publish", "-s", self.id, net.SERVICE, str(self.port)] if publish else
@@ -373,8 +381,31 @@ class Link:
                 for cache in (self.texts, self.metrics, self.connected, self.events):
                     cache.pop(peer, None)
             self.settings.forget(peer)
+            self.terminals.close_peer(peer)
+            return
+        if action in ("allow", "revoke"):
+            if value not in CAPABILITIES:
+                raise ValueError("Capacidad inválida.")
+            with self.lock:
+                saved = self.require(peer)
+                allowed = set(saved["allowed"])
+                allowed.add(value) if action == "allow" else allowed.discard(value)
+                self.update_peers(self.peers | {peer: saved | {"allowed": sorted(allowed)}})
+                if action == "revoke":
+                    self.permissions[peer][value] = object()
+                    if value == "clipboard":
+                        self.texts.pop(peer, None)
+            if action == "revoke" and value == "terminal":
+                self.terminals.close_peer(peer)
             return
         with self.lock:
+            if action == "openTerminal":
+                self.require(peer)
+                if not self.endpoints(peer):
+                    raise ValueError("El equipo no aparece en la red local.")
+                core.spawn("konsole", "--separate", "--hold", "-e", sys.executable,
+                           str(Path(__file__).with_name("niebla_link_terminal_client.py")), peer)
+                return
             if action == "settingsOptions":
                 saved = self.require(peer)
                 options = json.loads(value)
@@ -385,18 +416,6 @@ class Link:
                 self.update_peers(self.peers | {peer: saved | {"settings": options}})
                 self.permissions[peer]["settings"] = object()
                 self.settings_due.pop(peer, None)
-                return
-            if action in ("allow", "revoke"):
-                if value not in CAPABILITIES:
-                    raise ValueError("Capacidad inválida.")
-                saved = self.require(peer)
-                allowed = set(saved["allowed"])
-                allowed.add(value) if action == "allow" else allowed.discard(value)
-                self.update_peers(self.peers | {peer: saved | {"allowed": sorted(allowed)}})
-                if action == "revoke":
-                    self.permissions[peer][value] = object()
-                    if value == "clipboard":
-                        self.texts.pop(peer, None)
                 return
             if action not in {"pair", "monitor", "sendText", "sendFile", "syncSettings", "resolveSettings"}:
                 raise ValueError("Operación inválida.")
@@ -457,6 +476,14 @@ class Link:
                 self.settings_due[peer] = now + 30
                 self.jobs.add(job)
                 self.pool.submit(self.work, "syncSettings", peer, json.dumps(options["categories"]), self.ticket(peer, None))
+
+    def terminal_request(self, peer, action, value):
+        if action not in terminal.ACTIONS:
+            raise ValueError("Operación de terminal inválida.")
+        with self.lock:
+            self.require(peer)
+            ticket = self.ticket(peer, None)
+        return self.request(peer, "POST", f"/v1/terminal/{action}", value.encode(), ticket=ticket)
 
     def work(self, action, peer, value, ticket):
         try:
@@ -628,6 +655,7 @@ class Link:
                    ("GET", "/v1/file"): "files",
                    ("POST", "/v1/file"): "files", ("GET", "/v1/settings"): "settings",
                    ("POST", "/v1/settings"): "settings"}
+        actions.update({("POST", f"/v1/terminal/{action}"): "terminal" for action in terminal.ACTIONS})
         try:
             cap = actions[(method, request.path)]
         except KeyError:
@@ -639,6 +667,12 @@ class Link:
                 return self.sensor_read()
             if cap == "settings":
                 categories = self.peers[peer].get("settings", {}).get("categories", [])
+        if cap == "terminal":
+            def authorize():
+                with self.lock:
+                    self.require(peer, "terminal", ticket)
+
+            return self.terminals.handle(peer, request.path.rsplit("/", 1)[1], request.json_body(), ticket, authorize)
         if cap == "settings":
             if method == "GET":
                 values = self.settings.snapshot(categories)
@@ -708,6 +742,7 @@ class Session:
             self.link.texts = {peer: entry for peer, entry in self.link.texts.items() if entry[1] > now}
         self.sensors.tick()
         self.link.auto_settings(now)
+        self.link.terminals.expire(now)
         state = self.encode()
         if state != self.previous:
             self.previous = state
@@ -725,11 +760,21 @@ class Session:
         try:
             if method == "TakeText":
                 reply.return_value(GLib.Variant("(s)", (self.link.take_text(*parameters.unpack()),)))
+            elif method == "Terminal":
+                task = self.link.terminal_pool.submit(self.link.terminal_request, *parameters.unpack())
+                task.add_done_callback(lambda completed: GLib.idle_add(self.terminal_reply, reply, completed))
             else:
                 self.link.local(*parameters.unpack())
                 reply.return_value(None)
         except (OSError, ValueError) as error:
             reply.return_dbus_error(f"{NAME}.Error", str(error))
+
+    def terminal_reply(self, reply, task):
+        try:
+            reply.return_value(GLib.Variant("(s)", (json.dumps(task.result()),)))
+        except (OSError, ValueError, RuntimeError, http.client.HTTPException) as error:
+            reply.return_dbus_error(f"{NAME}.Error", str(error))
+        return GLib.SOURCE_REMOVE
 
     def quit(self):
         self.loop.quit()

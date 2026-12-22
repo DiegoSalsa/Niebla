@@ -241,11 +241,14 @@ class Request(BaseHTTPRequestHandler):
 
     def dispatch(self, method):
         self.header_deadline.cancel()
+        self.body_started = False
         peer = device_id(self.connection.getpeercert(binary_form=True))
         try:
             response = self.server.link.remote(self, peer, method)
             self.respond(200, response)
         except Rejected as error:
+            if method == "POST" and not self.body_started:
+                self.discard_small_body()
             self.respond(error.code, {"error": str(error)})
         except (OSError, ValueError, TypeError):
             self.respond(400, {"error": "Operación incompleta o datos inválidos."})
@@ -258,7 +261,25 @@ class Request(BaseHTTPRequestHandler):
         size = int(values[0])
         if size > limit:
             raise Rejected(413, "El contenido supera el límite.")
+        self.body_started = True
         return size
+
+    def discard_small_body(self):
+        # A short rejected POST may already be in flight. Consume only bounded
+        # JSON-sized bodies before closing TLS so the caller receives the error.
+        try:
+            size = self.length(MAX_JSON)
+        except Rejected:
+            return
+        deadline = Timer(1, self.abort)
+        deadline.daemon = True
+        deadline.start()
+        try:
+            self.rfile.read(size)
+        except OSError:
+            pass
+        finally:
+            deadline.cancel()
 
     def json_body(self):
         size = self.length(MAX_JSON)

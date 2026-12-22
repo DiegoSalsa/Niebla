@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+import base64
 from ipaddress import IPv4Interface
 import json
 from pathlib import Path
@@ -225,6 +226,32 @@ class LinkTest(unittest.TestCase):
         self.b.local("revoke", self.a.id, "settings")
         with self.assertRaises(net.Rejected):
             sync()
+
+    def test_interactive_terminal_and_immediate_revocation(self):
+        self.pair()
+        dimensions = {"rows": 24, "columns": 80}
+
+        def call(action, data):
+            return self.a.request(self.b.id, "POST", "/v1/terminal/" + action, json.dumps(data).encode())
+
+        with self.assertRaises(net.Rejected):
+            call("open", dimensions)
+        self.b.local("allow", self.a.id, "terminal")
+        with patch.object(link.core, "HOME", self.root):
+            token = call("open", dimensions)["session"]
+        data = {"session": token, **dimensions, "input": base64.b64encode(
+            b"test -t 0 && printf '\\116\\111\\105\\102\\114\\101\\040\\120\\124\\131\\n'\n").decode()}
+        output = b""
+        deadline = monotonic() + 5
+        while b"NIEBLA PTY" not in output and monotonic() < deadline:
+            result = call("exchange", data)
+            output += base64.b64decode(result["output"])
+            data["input"] = ""
+        self.assertIn(b"NIEBLA PTY", output)
+        self.b.local("revoke", self.a.id, "terminal")
+        self.assertFalse(self.b.terminals.sessions)
+        with self.assertRaises(net.Rejected):
+            call("exchange", data)
 
 
 if __name__ == "__main__":

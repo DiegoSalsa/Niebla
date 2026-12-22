@@ -196,7 +196,8 @@ ColumnLayout {
                     { key: "clipboard", name: qsTr("Enviar texto a mi portapapeles") },
                     { key: "files", name: qsTr("Enviarme archivos") },
                     { key: "metrics", name: qsTr("Consultar mi CPU, RAM y GPU") },
-                    { key: "settings", name: qsTr("Sincronizar mis ajustes de Niebla") }
+                    { key: "settings", name: qsTr("Sincronizar mis ajustes de Niebla") },
+                    { key: "terminal", name: qsTr("Abrir una terminal de mi usuario") }
                 ]
                 SettingRow {
                     required property var modelData
@@ -204,7 +205,14 @@ ColumnLayout {
                     title: modelData.name
                     toggle: true
                     value: (link.selected?.allowed || []).includes(modelData.key)
-                    onSwitched: allowed => link.act(allowed ? "allow" : "revoke", link.selectedId, modelData.key)
+                    onSwitched: allowed => {
+                        if (allowed && modelData.key === "terminal") {
+                            terminalPermission.peer = link.selectedId;
+                            terminalPermission.open();
+                        } else {
+                            link.act(allowed ? "allow" : "revoke", link.selectedId, modelData.key);
+                        }
+                    }
                 }
             }
 
@@ -239,6 +247,12 @@ ColumnLayout {
                 onClicked: link.call("TakeText", [link.selectedId], function(text) {
                     link.settings.linkCopyText(text);
                 })
+            }
+            C.Button {
+                visible: link.selected?.paired === true
+                enabled: link.selected?.status === "online"
+                text: qsTr("Abrir terminal remota")
+                onClicked: link.act("openTerminal", link.selectedId, "")
             }
 
             ColumnLayout {
@@ -326,6 +340,23 @@ ColumnLayout {
                     value: link.reading("gpu")
                 }
             }
+        }
+    }
+
+    C.Dialog {
+        id: terminalPermission
+        property string peer
+        parent: C.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(460, parent.width - 36)
+        modal: true
+        title: qsTr("Autorizar terminal remota")
+        standardButtons: C.Dialog.Ok | C.Dialog.Cancel
+        onAccepted: link.act("allow", peer, "terminal")
+        C.Label {
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: qsTr("Este equipo podrá ejecutar comandos, leer y modificar archivos accesibles para tu usuario. Puedes revocar el permiso y cerrar su sesión en cualquier momento.")
         }
     }
 
