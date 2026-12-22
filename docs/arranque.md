@@ -60,6 +60,16 @@ sudo "$staging/aplicar.sh"
 
 Para recuperar, usa `sudo "$staging/revertir.sh"` con la ruta del respaldo si hay más de una máquina o fecha de interés. El script valida el archivo guardado y conserva una copia adicional del estado que reemplaza. La siguiente sesión de acceso usa Plasma Login Manager. Este procedimiento de Plymouth y acceso se aplica de forma independiente a Niebla Boot.
 
+### Corregir el fondo de acceso en una instalación existente
+
+Si el inicio de sesión aún muestra el paisaje de Fedora y `/usr/share/wallpapers/Niebla-acceso.jpg` ya está instalado, aplica el fondo de Niebla desde una terminal:
+
+```bash
+sudo ./boot/acceso.sh apply
+```
+
+El ajuste se guarda en `/etc/plasmalogin.conf`, donde tiene prioridad sobre el fondo predeterminado de Fedora. Conserva las demás opciones del gestor y se ve la próxima vez que se abra la pantalla de acceso. Para restaurarlo, ejecuta `sudo ./boot/acceso.sh revert RUTA_DEL_RESPALDO` con la ruta que imprimió la aplicación. Si también vas a revertir una instalación anterior de Plymouth y Plasma Login Manager, restaura primero este ajuste independiente.
+
 ## Kernel actualizado
 
 Si el kernel con el que arranca Fedora ya tenía el initramfs creado antes de instalar Niebla, prepara solamente ese initramfs. Hace su propia copia y valida los fotogramas del tema antes de sustituirlo.
