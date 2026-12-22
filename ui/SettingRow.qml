@@ -18,8 +18,8 @@ Rectangle {
         anchors.fill: parent; anchors.leftMargin: 13; anchors.rightMargin: 13
         ColumnLayout {
             Layout.fillWidth: true; spacing: 3
-            Label { Layout.fillWidth: true; text: root.title; font.weight: Font.DemiBold; elide: Text.ElideRight }
-            Label { Layout.fillWidth: true; text: root.detail; color: "#c7b7d5"; font.pixelSize: 11; elide: Text.ElideRight; visible: text.length > 0 }
+            Label { Layout.fillWidth: true; text: root.title; textFormat: Text.PlainText; font.weight: Font.DemiBold; elide: Text.ElideRight }
+            Label { Layout.fillWidth: true; text: root.detail; textFormat: Text.PlainText; color: "#c7b7d5"; font.pixelSize: 11; elide: Text.ElideRight; visible: text.length > 0 }
         }
         Switch { visible: root.toggle; checked: root.value; Accessible.name: root.title; onToggled: root.switched(checked) }
         Button { visible: !root.toggle; text: root.action; onClicked: root.activated() }

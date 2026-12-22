@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import json
 import re
+import shutil
 import subprocess
 import sys
 
@@ -15,6 +16,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 
 import niebla_core as core
 from clipboard import Clipboard
+from niebla_privacy import deny_text, sensitive_formats
 
 SYSTEM_MODULES = {
     "fondo": "kcm_wallpaper", "colores": "kcm_colors", "iconos": "kcm_icons", "tipografia": "kcm_fonts",
@@ -28,6 +30,79 @@ class Settings(QObject):
     made = Signal()
     notice = Signal(str)
     diagnosis = Signal(str)
+    linkChanged = Signal()
+
+    @Slot(result=bool)
+    def linkEnabled(self):
+        return core.LINK_ENABLED.is_file()
+
+    @Slot(bool)
+    def toggleLink(self, enabled):
+        try:
+            if enabled:
+                missing = [tool for tool in ("avahi-browse", "avahi-publish", "openssl", "ip") if not shutil.which(tool)]
+                if missing:
+                    raise ValueError("Instala las dependencias de Niebla Link: " + ", ".join(missing))
+                core.write_json(core.LINK_ENABLED, True)
+                try:
+                    core.command("systemctl", "--user", "start", core.LINK_UNIT, timeout=8)
+                except (OSError, subprocess.SubprocessError):
+                    core.LINK_ENABLED.unlink(missing_ok=True)
+                    raise
+            else:
+                core.command("systemctl", "--user", "stop", core.LINK_UNIT, timeout=10)
+                core.LINK_ENABLED.unlink(missing_ok=True)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            self.notice.emit(getattr(error, "stderr", None) or str(error))
+        finally:
+            self.linkChanged.emit()
+
+    @Slot(result=str)
+    def linkClipboardText(self):
+        mime = QGuiApplication.clipboard().mimeData()
+        if mime and mime.hasText() and not sensitive_formats(mime.formats()):
+            text = mime.text()
+            if len(text.encode()) <= 64000 and not deny_text(text) and "\x00" not in text:
+                return text
+        self.notice.emit("El portapapeles debe contener texto de hasta 64 kB que pueda compartirse.")
+        return ""
+
+    @Slot(str)
+    def linkCopyText(self, text):
+        if text:
+            QGuiApplication.clipboard().setText(text)
+            self.notice.emit("Texto recibido copiado al portapapeles.")
+
+    @Slot()
+    def openLinkInbox(self):
+        inbox = core.STATE / "link/inbox"
+        if inbox.is_dir():
+            core.spawn("dolphin", str(inbox))
+
+    @Slot(QUrl, result=str)
+    def localPath(self, url):
+        return url.toLocalFile()
+
+    @Slot(result="QVariantList")
+    def linkProjects(self):
+        return [str(path) for path in core.project_paths()]
+
+    @Slot(result="QVariantList")
+    def linkAudioApplications(self):
+        from niebla_link_audio import applications
+        return applications()
+
+    @Slot(result=str)
+    def settingsRevision(self):
+        paths = [core.NIEBLA / name for name in ("profiles.json", "active.json", "weather.json")]
+        paths.extend(core.CONFIG / name for name in ("kdeglobals", "kwinrc", "plasma-org.kde.plasma.desktop-appletsrc"))
+        stamps = []
+        for path in paths:
+            try:
+                stamps.append(str(path.stat().st_mtime_ns))
+            except OSError:
+                stamps.append("0")
+        return ":".join(stamps)
 
     @Slot(result=str)
     def active_profile(self):
@@ -156,6 +231,8 @@ def main():
     QQuickStyle.setStyle("Fusion")
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("backend", process)
+    if mode == "settings":
+        engine.setInitialProperties({"section": 6} if "--link" in sys.argv else {})
     path = Path(__file__).resolve().parent.parent / "ui" / ("Clipboard.qml" if mode == "clipboard" else "Settings.qml")
     engine.load(QUrl.fromLocalFile(str(path)))
     if not engine.rootObjects():

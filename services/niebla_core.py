@@ -14,6 +14,8 @@ STATE = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "niebla"
 XDG_RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
 HERE = Path(__file__).resolve().parent.parent
 NIEBLA = CONFIG / "niebla"
+LINK_ENABLED = NIEBLA / "link-enabled"
+LINK_UNIT = "niebla-link.service"
 PROFILES = {
     "desarrollo": {"name": "Desarrollo", "speed": "0.85", "silence": False, "battery": True,
                    "cover": True, "schedule": "solar", "island": True, "control": True, "tiling": True, "energy": "balanced"},

@@ -26,6 +26,7 @@ XML = """
  </interface>
  <interface name="org.niebla.Spotlight">
   <method name="OpenProject"><arg type="s" direction="in"/></method>
+  <method name="OpenLink"/>
   <method name="ApplyProfile"><arg type="s" direction="in"/></method>
   <method name="SetFocus"><arg type="b" direction="in"/></method>
   <method name="ReloadProfile"/>
@@ -146,6 +147,8 @@ class Service:
                     core.spawn(helper)
                 elif Path(location).is_absolute() and Path(location).is_dir():
                     core.spawn(helper, location)
+            elif name == "OpenLink":
+                core.spawn(str(core.HOME / ".local/bin/niebla-settings"), "--link")
             elif name == "ApplyProfile":
                 self.apply_profile(args[0])
             elif name == "ReloadProfile":

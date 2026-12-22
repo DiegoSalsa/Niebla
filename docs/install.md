@@ -19,14 +19,28 @@ sudo dnf install git python3 python3-gobject python3-pyside6 plasma-workspace \
 ```bash
 git clone --depth 1 https://github.com/DiegoSalsa/Niebla.git
 cd Niebla
-./install.py setup
+./install.py setup --empty-desktop
 ```
 
-Choose `y` to install the widgets and apply the panel layout, palette, window decoration, and lock-screen theme. Existing panels can be reused. Save any open work and sign out and back in if Plasma still shows cached styles. A tagged version can be installed with its [release instructions](https://github.com/DiegoSalsa/Niebla/releases). The guided `setup` command is available on the main branch.
+Choose `y` to install the widgets and apply the panel layout, palette, window decoration, and lock-screen theme. The music widget is initially placed in the upper-right of the desktop. Existing panels and music widget locations are reused. Save any open work and sign out and back in if Plasma still shows cached styles. A tagged version can be installed with its [release instructions](https://github.com/DiegoSalsa/Niebla/releases).
 
 Use `./install.py install` to register the components without applying the Niebla layout or appearance. To configure those separately, add `--layout` or `--apply-appearance`. Add `--empty-desktop` with the layout if you want a clean desktop view while keeping the files in your Desktop directory. Pass `--project-root "$HOME/Projects"` with either installation command to register an existing project directory.
 
 The desktop setup runs as your user. Firefox styling and Fedora boot themes are optional separate steps. The music widget uses the player you already run through MPRIS. The project tools use Git, your editor and any development runtimes you already have configured.
+
+## Music and Spotify Connect
+
+For the live spectrum, install CAVA and the PipeWire command-line tools if they are missing. Fedora provides them as `cava` and `pipewire-utils`. Niebla detects CAVA on the session's `PATH` or under `~/.local/bin/`. The optional **Espectro · Niebla** application entry opens CAVA in Konsole with the included Crepúsculo profile. That profile uses JetBrainsMono Nerd Font Mono when it is installed.
+
+Any MPRIS player can supply the music widget. For a Spotify Premium account, the reference setup uses Swiftify and the official Soloist playback engine. The tested versions are Swiftify 0.26.0 and Soloist 2.1.1.4. Check the upstream releases for builds compatible with your system.
+
+1. Install Swiftify using its [upstream instructions](https://github.com/swiftify-org/swiftify). Configure your personal Spotify developer client ID and complete the app's sign-in flow when requested.
+2. When using Soloist, obtain the binary and your personal API key from [Spotify for Developers](https://developer.spotify.com/personal/documentation/soloist). Place the binary on the session's `PATH` and configure the key using the [Swiftify Soloist guide](https://github.com/swiftify-org/swiftify#spotify-soloist). Keep the key private and the key file readable only by your user.
+3. Open Swiftify and start playback once to launch Soloist. Open Spotify on a phone or computer on the same network, then select **Swiftify** in the Spotify Connect device picker. If the device is missing, use the Spotify desktop app on the same computer as Swiftify. On Fedora, the Spotify client is also available through [Flathub](https://flathub.org/apps/com.spotify.Client).
+4. Return to Swiftify, select a song and check that the player volume is above zero. Playback continues through Soloist after closing the Spotify desktop app. Soloist stores its paired session on the local computer and restores it on later launches. [Spotify Connect authentication](https://developer.spotify.com/personal/documentation/soloist/concepts/authentication).
+5. Check that playback advances in Swiftify and the Niebla widget displays the title, cover, progress and live spectrum. Pause to verify that the widget hides. In the expanded widget, lyrics can be requested explicitly when a matching synchronized lyric is available.
+
+With Swiftify running, the local Soloist status can be checked with `soloist ctl status -D "${XDG_DATA_HOME:-$HOME/.local/share}/Swiftify/soloist"`. A paired active device reports `logged in: yes` and `active device: yes`. The Spotify account, downloaded binaries, API keys, sessions and caches are managed locally by their respective applications. Update Soloist from its official download page when its build expires.
 
 ## City and weather
 

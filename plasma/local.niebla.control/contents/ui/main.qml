@@ -100,6 +100,30 @@ PlasmoidItem {
                     active: control.expanded
                     sourceComponent: HardwareMonitoring {}
                 }
+                Loader {
+                    Layout.fillWidth: true
+                    active: control.expanded
+                    sourceComponent: Tile {
+                        readonly property var linkState: control.decode(linkStatus.properties.State)
+                        symbol: "network-workgroup-symbolic"
+                        text: qsTr("Niebla Link")
+                        checkable: false
+                        checked: !!linkState.id
+                        caption: !checked ? qsTr("Desactivado")
+                                 : !linkState.discovery ? qsTr("Descubrimiento no disponible")
+                                 : qsTr("%1 en la red").arg((linkState.devices || []).filter(device => device.available).length)
+                        onClicked: {
+                            control.expanded = false;
+                            control.call("org.niebla.Spotlight", "/org/niebla/Spotlight", "OpenLink", []);
+                        }
+                        DBus.Properties {
+                            id: linkStatus
+                            service: "org.niebla.Link"
+                            path: "/org/niebla/Link"
+                            iface: "org.niebla.Link"
+                        }
+                    }
+                }
                 GridLayout {
                     Layout.fillWidth: true; columns: 2
                     columnSpacing: 8; rowSpacing: 8

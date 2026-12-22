@@ -1,5 +1,21 @@
 # Registro de cambios
 
+## Niebla Link 1.2 · Escritorio compartido
+
+- Comparte teclado y puntero mediante los portales de Wayland, con transiciones por borde y atajos durante la captura.
+- Conserva la distribución de pantallas en un editor visual con posiciones relativas.
+- Añade audio bidireccional mediante PipeWire para toda la reproducción o aplicaciones seleccionadas.
+- Corrige la ruta de retorno de audio mediante `pacat` para reproducir en la salida física ya seleccionada.
+- Coloca el widget musical nuevo en la esquina superior derecha, detecta CAVA desde el sistema y añade su lanzador con el perfil Crepúsculo de Konsole.
+- Documenta la configuración y el emparejamiento de Swiftify con Spotify Soloist para reproducir música localmente.
+
+## Niebla Link 1.1 · Continuidad
+
+- Sincronización de ajustes por categorías autorizadas, automática o manual, con resolución de conflictos.
+- Terminal remota interactiva en Konsole sobre las sesiones TLS de Link.
+- Continuidad de proyectos compartidos, sincronización de archivos de trabajo y apertura remota.
+- Wake-on-LAN para equipos emparejados compatibles.
+
 ## 1.4.0
 
 - Cielo nocturno con estrellas, fase lunar aproximada y sin el disco solar de la fotografía.

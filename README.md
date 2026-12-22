@@ -15,10 +15,11 @@ Open Konsole from a Plasma Wayland session. The guided setup checks your system,
 ```bash
 git clone --depth 1 https://github.com/DiegoSalsa/Niebla.git
 cd Niebla
-./install.py setup
+./install.py setup --empty-desktop
 ```
 
 - If the compatibility check reports missing dependencies, see the [Fedora package list](docs/install.md#fedora-dependencies).
+- The `--empty-desktop` option reproduces the clean desktop and keeps the Desktop directory intact. Omit it to keep the folder view visible.
 - To match the local sunrise, sunset, and weather to your own city, see [City and weather](docs/install.md#city-and-weather).
 - For a component-only install, optional Firefox styling, and recovery instructions, see the [manual installation guide](docs/install.md).
 - For the guided setup with an agent, use the [English prompt](docs/agent-setup.md) or the [Spanish prompt](README.es.md#instala-niebla-con-tu-agente).
@@ -29,8 +30,9 @@ cd Niebla
 | --- | --- |
 | **Hours and Weather** | Set a local solar schedule, preview weather effects, and see the forecast in the panel. |
 | **Control Center** | Adjust audio, brightness, connectivity, power and focus modes. Read CPU, RAM, GPU and CPU temperature from KSystemStats when sensors are available. |
-| **Activity Island and music** | See timers, downloads and build status beside the clock. Control your MPRIS player from an album-art widget that hides when playback stops. |
+| **Activity Island and music** | See timers, downloads and build status beside the clock. Control your MPRIS player from the upper-right album-art widget, with a live spectrum when CAVA is installed. [Swiftify and Soloist setup](docs/install.md#music-and-spotify-connect) |
 | **Spotlight, Projects and Clipboard** | Search with KRunner, launch project workspaces, follow local processes and ports, and save selected clipboard entries. |
+| **Niebla Link 1.2** | Pair Linux computers on the same local network, share clipboard text and files, view hardware metrics, synchronize Niebla settings, use a remote terminal in Konsole, continue projects, and wake compatible devices. Share the keyboard, pointer and audio across paired devices with per-device permissions. [Setup guide in Spanish](docs/niebla-link.md) |
 | **Window management** | Use the floating dock, optional tiling, and a touchpad gesture for Show Desktop. |
 | **Appearance and boot** | Apply the Plasma palette, Aurorae decoration and lock screen. The Fedora boot and login themes have a [separate setup and recovery guide in Spanish](docs/arranque.md). |
 

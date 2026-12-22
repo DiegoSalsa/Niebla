@@ -11,12 +11,13 @@ C.ApplicationWindow {
     palette.button: "#3c2e51"; palette.buttonText: "#faefff"; palette.highlight: "#7956a2"
     palette.highlightedText: "#fff4ff"; palette.text: "#f2e7fc"; palette.windowText: "#f2e7fc"
     property var status: backend.snapshot()
+    property string settingsRevision: backend.settingsRevision()
     property int section: 0
     property string editing: status.profile || "cotidiano"
     property string note: ""
     property string diagnostic: ""
     property var saved: []
-    readonly property var pages: [qsTr("Apariencia"), qsTr("Escritorio"), qsTr("Comportamiento"), qsTr("Rendimiento"), qsTr("Sistema"), qsTr("Perfiles")]
+    readonly property var pages: [qsTr("Apariencia"), qsTr("Escritorio"), qsTr("Comportamiento"), qsTr("Rendimiento"), qsTr("Sistema"), qsTr("Perfiles"), qsTr("Niebla Link")]
     readonly property var profileKeys: ["desarrollo", "cotidiano", "concentracion", "ahorro"]
     readonly property var modeKeys: ["solar", "clock", "dawn", "day", "dusk", "night"]
     readonly property bool hasBattery: batteryDevice.properties.IsPresent === true && batteryDevice.properties.Type === 2
@@ -29,13 +30,19 @@ C.ApplicationWindow {
     }
     Connections {
         target: backend
-        function onMade() { window.status = backend.snapshot(); }
+        function onMade() { window.status = backend.snapshot(); window.settingsRevision = backend.settingsRevision(); }
         function onNotice(message) { window.note = message; hideToast.restart(); }
         function onDiagnosis(result) { window.diagnostic = result; }
     }
     Timer {
         interval: 1800; repeat: true; running: window.active
-        onTriggered: if (window.status.profile !== backend.active_profile()) window.status = backend.snapshot()
+        onTriggered: {
+            const revision = backend.settingsRevision();
+            if (window.settingsRevision !== revision) {
+                window.settingsRevision = revision;
+                window.status = backend.snapshot();
+            }
+        }
     }
     Timer { id: hideToast; interval: 6500; onTriggered: window.note = "" }
     RowLayout {
@@ -74,7 +81,7 @@ C.ApplicationWindow {
                 Loader {
                     width: scroller.availableWidth - 3
                     sourceComponent: [
-                        appearance, desktop, behavior, performance, system, profiles
+                        appearance, desktop, behavior, performance, system, profiles, link
                     ][window.section]
                 }
             }
@@ -83,6 +90,10 @@ C.ApplicationWindow {
                 color: "#e5c9ff"; wrapMode: Text.Wrap; font.pixelSize: 12
             }
         }
+    }
+    Component {
+        id: link
+        LinkSettings { settings: backend }
     }
     Component {
         id: appearance
