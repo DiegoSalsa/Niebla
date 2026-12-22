@@ -75,6 +75,36 @@ def path_in(root, name):
     return target
 
 
+@contextmanager
+def parent_directory(root, name, create=False):
+    """Walk the directory tree with no-follow descriptors to confine file I/O."""
+    path_in(root, name)
+    route = relative_path(name)
+    descriptor = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        for part in Path(root).parts[1:]:
+            child = os.open(part, flags, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        for part in route.parts[:-1]:
+            try:
+                child = os.open(part, flags, dir_fd=descriptor)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                try:
+                    os.mkdir(part, mode=0o700, dir_fd=descriptor)
+                except FileExistsError:
+                    pass
+                child = os.open(part, flags, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        yield descriptor, route.name
+    finally:
+        os.close(descriptor)
+
+
 def register(root):
     path = core.DATA / "niebla/proyectos.json"
     known = core.read_json(path, [])
@@ -115,15 +145,15 @@ def scan(file, authorize, target=None):
     return {"digest": digest.hexdigest(), "size": total, "executable": bool(info.st_mode & stat.S_IXUSR)}
 
 
-def open_regular(path):
-    return os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb")
+def open_regular(parent, name):
+    return os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent), "rb")
 
 
 def entry(root, name, authorize):
-    path = path_in(root, name)
     try:
-        with open_regular(path) as source:
-            return scan(source, authorize)
+        with parent_directory(root, name) as (parent, filename):
+            with open_regular(parent, filename) as source:
+                return scan(source, authorize)
     except FileNotFoundError:
         return None
 
@@ -201,8 +231,9 @@ class Projects:
         temporary = None
         try:
             temporary = tempfile.TemporaryFile(dir=self.directory)
-            with open_regular(path_in(root, name)) as source:
-                actual = scan(source, authorize, temporary)
+            with parent_directory(root, name) as (parent, filename):
+                with open_regular(parent, filename) as source:
+                    actual = scan(source, authorize, temporary)
             if actual != expected:
                 raise net.Rejected(409, "El archivo de origen cambió durante la sincronización.")
             temporary.seek(0)
@@ -216,12 +247,10 @@ class Projects:
     def install(self, root, name, previous, new, writer, authorize, preserve=False):
         validate_entry(new)
         authorize()
-        target = path_in(root, name)
-        with self.transfer():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target = path_in(root, name)
-            with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".niebla-part-", delete=False) as file:
-                temporary = Path(file.name)
+        with self.transfer(), parent_directory(root, name, create=True) as (parent, filename):
+            temporary = ".niebla-part-" + uuid.uuid4().hex
+            descriptor = os.open(temporary, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+            with os.fdopen(descriptor, "w+b") as file:
                 try:
                     writer(file)
                     file.flush()
@@ -231,29 +260,45 @@ class Projects:
                         raise net.Rejected(409, "Los datos recibidos no coinciden con el archivo anunciado.")
                     with self.write_lock:
                         authorize()
-                        target = path_in(root, name)
-                        actual = entry(root, name, authorize)
+                        with parent_directory(root, name) as (current, _):
+                            first, second = os.fstat(parent), os.fstat(current)
+                            if (first.st_dev, first.st_ino) != (second.st_dev, second.st_ino):
+                                raise net.Rejected(409, "La carpeta de destino cambió durante la transferencia.")
+                        try:
+                            with open_regular(parent, filename) as source:
+                                actual = scan(source, authorize)
+                                mode = stat.S_IMODE(os.fstat(source.fileno()).st_mode) & 0o666
+                        except FileNotFoundError:
+                            actual, mode = None, 0o600
                         if actual != previous:
                             raise net.Rejected(409, "El archivo de destino cambió; se conserva el original.")
-                        mode = 0o600
-                        if actual is not None:
-                            mode = stat.S_IMODE(target.stat().st_mode) & 0o666
-                            if preserve:
-                                saved = self.directory / "project-conflicts"
-                                saved.mkdir(mode=0o700, exist_ok=True)
-                                backup = saved / f"{uuid.uuid4().hex}-{target.name[:60]}"
-                                with open_regular(target) as source, backup.open("xb") as output:
-                                    scan(source, authorize, output)
-                                    backup.chmod(0o600)
-                        temporary.chmod(mode | (0o100 if new["executable"] else 0))
+                        if actual is not None and preserve:
+                            saved = self.directory / "project-conflicts"
+                            saved.mkdir(mode=0o700, exist_ok=True)
+                            backup = saved / f"{uuid.uuid4().hex}-{filename[:60]}"
+                            with open_regular(parent, filename) as source, backup.open("xb") as output:
+                                if scan(source, authorize, output) != previous:
+                                    raise net.Rejected(409, "El archivo cambió al guardar su copia previa.")
+                                backup.chmod(0o600)
+                        os.fchmod(file.fileno(), mode | (0o100 if new["executable"] else 0))
                         authorize()
                         if previous is None:
                             # A new file must never replace one created concurrently.
-                            os.link(temporary, target)
+                            try:
+                                os.link(temporary, filename, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+                            except FileExistsError as error:
+                                raise net.Rejected(409, "Se creó un archivo de destino durante la transferencia.") from error
                         else:
-                            os.replace(temporary, target)
+                            # Revalidate after staging and any conflict backup; replacements are atomic.
+                            with open_regular(parent, filename) as source:
+                                if scan(source, authorize) != previous:
+                                    raise net.Rejected(409, "El archivo de destino volvió a cambiar.")
+                            os.replace(temporary, filename, src_dir_fd=parent, dst_dir_fd=parent)
                 finally:
-                    temporary.unlink(missing_ok=True)
+                    try:
+                        os.unlink(temporary, dir_fd=parent)
+                    except FileNotFoundError:
+                        pass
 
     def remember(self, peer, alias, values, authorize):
         with self.lock:
@@ -304,7 +349,7 @@ class Projects:
                 action = "conflict"  # Never propagate a deletion.
             if resolution:
                 current = {"local": left, "remote": right}
-                if current != old_conflicts.get(name):
+                if current != old_conflicts.get(name) or current != {"local": resolution["local"], "remote": resolution["remote"]}:
                     action = "conflict"
                 elif resolution["choice"] == "local" and left is not None:
                     action = "push"

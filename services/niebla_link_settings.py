@@ -200,7 +200,8 @@ class SettingsSync:
                 if resolution is not None:
                     if category != resolution["category"]:
                         continue
-                    if previous != {"local": here, "remote": other}:
+                    if previous != {"local": here, "remote": other} or previous != {
+                            "local": resolution["local"], "remote": resolution["remote"]}:
                         action = "conflict"
                     else:
                         action = "push" if resolution["choice"] == "local" else "pull"

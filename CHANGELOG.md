@@ -1,5 +1,12 @@
 # Registro de cambios
 
+## Niebla Link 1.1 · Continuidad
+
+- Sincronización de ajustes por categorías autorizadas, automática o manual, con resolución de conflictos.
+- Terminal remota interactiva en Konsole sobre las sesiones TLS de Link.
+- Continuidad de proyectos compartidos, sincronización de archivos de trabajo y apertura remota.
+- Wake-on-LAN para equipos emparejados compatibles.
+
 ## 1.4.0
 
 - Cielo nocturno con estrellas, fase lunar aproximada y sin el disco solar de la fotografía.

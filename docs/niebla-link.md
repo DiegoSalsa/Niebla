@@ -1,10 +1,10 @@
-# Niebla Link · fase 1
+# Niebla Link 1.1 · Continuidad
 
-Niebla Link conecta equipos con Fedora KDE Plasma 45 y Wayland en una misma LAN IPv4. El módulo queda desactivado tras una instalación nueva y se controla desde **Niebla Settings → Niebla Link**. La tarjeta del Centro de control muestra su estado y abre esa sección.
+Niebla Link conecta equipos Linux con Fedora KDE Plasma 45 y Wayland en una misma LAN IPv4. La versión 1.1 mantiene las capacidades de la fase 1 y añade la continuidad de ajustes, terminal, proyectos y encendido remoto. El módulo queda desactivado tras una instalación nueva y se controla desde **Niebla Settings → Niebla Link**. La tarjeta del Centro de control muestra su estado y abre esa sección.
 
 ## Instalar y conectar
 
-1. Instala Niebla con `./install.py install` en cada equipo. Link usa el servicio Avahi, sus herramientas de consola, OpenSSL e iproute. En Fedora los paquetes son `avahi`, `avahi-tools`, `openssl` e `iproute`. La instalación de Niebla es por usuario.
+1. Instala Niebla con `./install.py install` en cada equipo. Link usa el servicio Avahi, sus herramientas de consola, OpenSSL e iproute. En Fedora los paquetes son `avahi`, `avahi-tools`, `openssl` e `iproute`. La terminal interactiva requiere `konsole` en el cliente. La instalación de Niebla es por usuario.
 2. Conecta los equipos a la misma LAN y activa Link en ambos. Si la red filtra tráfico, permite mDNS (UDP 5353) y TCP 42771–42772 en la zona de esa LAN. Las redes de invitados con aislamiento entre clientes impiden la conexión.
 3. Selecciona el otro equipo y pulsa **Emparejar**. Escribe el código completo que muestra Niebla Link en el otro equipo y repite el procedimiento en sentido inverso. Comprueba los códigos directamente en las dos pantallas o por otro canal de confianza. El nombre que anuncia un equipo sirve para localizarlo.
 4. Habilita en el equipo receptor las capacidades que quieras conceder a ese dispositivo. Emparejar no concede permisos. Puedes revocar cada permiso o pulsar **Olvidar equipo** para retirar todos sus accesos.
@@ -42,5 +42,9 @@ El certificado y la clave privada se generan en cada equipo. Las identidades apr
 2. Envía texto en ambas direcciones. Prueba una selección marcada como sensible, un texto de prueba con estructura de credencial y un archivo público cuya suma SHA-256 puedas comparar en ambos extremos. Revoca cada permiso y repite la operación correspondiente.
 3. Autoriza las métricas y compáralas con el monitor de sistema de Plasma del equipo remoto. Si una GPU carece de sensor, verifica **Sin lectura**. Desconecta y reconecta un equipo. La vista debe dejar de mostrar las lecturas anteriores y volver a recibirlas con el emparejamiento existente.
 4. Para medir el proceso de Link, ejecuta `./tools/measure.py 30 link-inactivo` con Link activo y la vista cerrada. Repite como `link-monitorizando` con el equipo seleccionado. El informe da PSS en MiB y CPU en porcentaje de un núcleo. D-Bus, KSystemStats y Avahi son servicios compartidos.
+5. Selecciona una categoría de ajustes en ambos equipos, sincroniza manualmente y activa la sincronización automática. Modifica ambos equipos antes de sincronizar para verificar que la diferencia requiere una elección.
+6. Autoriza la terminal, abre Konsole, ejecuta un comando interactivo y cambia el tamaño de la ventana. Revoca el permiso desde el receptor y comprueba que termina la sesión.
+7. Comparte dos carpetas de prueba con el mismo nombre, crea archivos nuevos en ambos equipos y modifica un archivo común. Confirma la sincronización, la resolución explícita de diferencias y la conservación de archivos al borrar uno en un equipo.
+8. Con un equipo compatible, autoriza el encendido, confirma que se han guardado sus datos y apágalo cuando estés listo. Envía el paquete de encendido desde el otro equipo y comprueba el arranque físico.
 
 Las pruebas automatizadas se ejecutan con `/usr/bin/python3 -m unittest discover -s tests -v`.

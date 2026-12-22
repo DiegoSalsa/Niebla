@@ -11,6 +11,7 @@ C.ApplicationWindow {
     palette.button: "#3c2e51"; palette.buttonText: "#faefff"; palette.highlight: "#7956a2"
     palette.highlightedText: "#fff4ff"; palette.text: "#f2e7fc"; palette.windowText: "#f2e7fc"
     property var status: backend.snapshot()
+    property string settingsRevision: backend.settingsRevision()
     property int section: 0
     property string editing: status.profile || "cotidiano"
     property string note: ""
@@ -29,13 +30,19 @@ C.ApplicationWindow {
     }
     Connections {
         target: backend
-        function onMade() { window.status = backend.snapshot(); }
+        function onMade() { window.status = backend.snapshot(); window.settingsRevision = backend.settingsRevision(); }
         function onNotice(message) { window.note = message; hideToast.restart(); }
         function onDiagnosis(result) { window.diagnostic = result; }
     }
     Timer {
         interval: 1800; repeat: true; running: window.active
-        onTriggered: if (window.status.profile !== backend.active_profile()) window.status = backend.snapshot()
+        onTriggered: {
+            const revision = backend.settingsRevision();
+            if (window.settingsRevision !== revision) {
+                window.settingsRevision = revision;
+                window.status = backend.snapshot();
+            }
+        }
     }
     Timer { id: hideToast; interval: 6500; onTriggered: window.note = "" }
     RowLayout {

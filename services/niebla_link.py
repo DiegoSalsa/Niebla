@@ -31,6 +31,7 @@ import niebla_link_wake as wake
 from niebla_privacy import CREDENTIAL, deny_text
 
 NAME = "org.niebla.Link"
+LINK_VERSION = "1.1"
 PATH = "/org/niebla/Link"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 CAPABILITIES = {"clipboard", "files", "metrics", "settings", "terminal", "projects", "wake"}
@@ -199,6 +200,7 @@ class Link:
         self.terminal_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="link-terminal")
         self.jobs = set()
         self.servers = []
+        self.connections = set()
 
     def trust(self, peers):
         return net.tls(self.pem, server=True, certificates=[peer["certificate"] for peer in peers.values()])
@@ -226,6 +228,8 @@ class Link:
             for process in self.avahi:
                 if process.poll() is None:
                     process.terminate()
+            for connection in self.connections:
+                net.shutdown(connection)
         self.terminals.close_peer()
         for server in self.servers:
             server.shutdown()
@@ -343,7 +347,7 @@ class Link:
                     "projectConflicts": project_conflicts.get(peer, {}) if saved else {},
                     "canWake": bool(saved.get("wake")) if saved else False,
                 })
-            return {"id": self.id, "devices": devices, "discovery": len(self.avahi) == 2, "error": self.error}
+            return {"id": self.id, "version": LINK_VERSION, "devices": devices, "discovery": len(self.avahi) == 2, "error": self.error}
 
     def require(self, peer, cap=None, ticket=None):
         allowed = self.peers.get(peer)
@@ -487,6 +491,8 @@ class Link:
                     or spec.get("category") not in settings_sync.CATEGORIES):
                 raise ValueError("Resolución inválida.")
             categories = [spec["category"]]
+            spec["local"] = settings_sync.validate(categories[0], spec.get("local"))
+            spec["remote"] = settings_sync.validate(categories[0], spec.get("remote"))
         else:
             spec = None
             categories = settings_sync.selection(json.loads(value))
@@ -497,7 +503,7 @@ class Link:
         def request(method, path, data=None):
             authorize()
             return self.request(peer, method, path, json.dumps(data).encode() if data is not None else None,
-                                ticket=identity_ticket)
+                                ticket=identity_ticket, deadline=time.monotonic() + 45, response_timeout=40)
 
         changed = self.settings.synchronize(peer, categories, request, authorize, spec)
         return f"Sincronización de Niebla completada. Categorías actualizadas: {changed}."
@@ -552,9 +558,13 @@ class Link:
             ticket = self.ticket(peer, "projects")
         spec = json.loads(value) if action == "resolveProject" else None
         if action == "resolveProject":
-            if not isinstance(spec, dict) or spec.get("choice") not in ("local", "remote"):
+            if (not isinstance(spec, dict) or spec.get("choice") not in ("local", "remote")
+                    or not {"local", "remote"} <= spec.keys()):
                 raise ValueError("Resolución de proyecto inválida.")
             project_sync.relative_path(spec.get("path"))
+            for side in ("local", "remote"):
+                if spec[side] is not None:
+                    project_sync.validate_entry(spec[side])
         alias = project_sync.alias_name(spec.get("project") if spec is not None else value)
         root = self.project_root(peer, alias, ticket)
 
@@ -564,14 +574,14 @@ class Link:
         def request(path, data):
             authorize()
             return self.request(peer, "POST", path, json.dumps(data, ensure_ascii=False).encode(),
-                                ticket=identity_ticket, deadline=time.monotonic() + TRANSFER_TIMEOUT)
+                                ticket=identity_ticket, deadline=time.monotonic() + TRANSFER_TIMEOUT, response_timeout=60)
 
         def download(name, expected, target):
             authorize()
             data = {"project": alias, "path": name, "entry": expected}
             self.request(peer, "POST", "/v1/projects/read", json.dumps(data, ensure_ascii=False).encode(),
                          ticket=identity_ticket, deadline=time.monotonic() + TRANSFER_TIMEOUT,
-                         download=(target, expected["size"], authorize))
+                         download=(target, expected["size"], authorize), response_timeout=60)
 
         def upload(name, previous, entry, staged, preserve):
             authorize()
@@ -580,7 +590,7 @@ class Link:
                        "X-Niebla-Relative": quote(name, safe=""), "X-Niebla-Previous": json.dumps(previous),
                        "X-Niebla-Entry": json.dumps(entry), "X-Niebla-Preserve": "true" if preserve else "false"}
             self.request(peer, "POST", "/v1/projects/write", staged.chunks(deadline), headers,
-                         ticket=identity_ticket, deadline=deadline)
+                         ticket=identity_ticket, deadline=deadline, response_timeout=60)
 
         if action == "openProject":
             request("/v1/projects/open", {"project": alias})
@@ -646,7 +656,8 @@ class Link:
             if peer in self.peers or action == "pair":
                 self.events[peer] = message
 
-    def request(self, peer, method, path, body=None, headers=None, ticket=None, *, deadline=None, download=None):
+    def request(self, peer, method, path, body=None, headers=None, ticket=None, *, deadline=None, download=None,
+                response_timeout=net.TIMEOUT):
         if deadline is None:
             deadline = time.monotonic() + net.TIMEOUT
         with self.lock:
@@ -667,7 +678,11 @@ class Link:
                 raise ValueError("El otro equipo no responde o todavía no confirmó el emparejamiento.")
             with self.lock:
                 self.require(peer, ticket=ticket)
+                secured = connection.sock
+                self.connections.add(secured)
+                stack.callback(self.release_connection, secured)
             connection.request(method, path, body=body, headers=headers or {})
+            connection.sock.settimeout(min(response_timeout, net.time_remaining(deadline)))
             with connection.getresponse() as response:
                 if download is not None and response.status == 200:
                     target, size, authorize = download
@@ -694,6 +709,10 @@ class Link:
                 raise net.Rejected(response.status, "La operación fue rechazada por el equipo receptor." if
                                    response.status != 403 else "El equipo receptor no ha autorizado esta capacidad.")
             return value
+
+    def release_connection(self, connection):
+        with self.lock:
+            self.connections.discard(connection)
 
     def take_text(self, peer):
         with self.lock:

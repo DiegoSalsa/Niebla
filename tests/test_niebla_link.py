@@ -8,7 +8,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from threading import Event
+from threading import Event, Thread
 from time import monotonic
 import unittest
 from unittest.mock import patch
@@ -161,6 +161,34 @@ class LinkTest(unittest.TestCase):
                 resume_response.set()
         self.assertEqual(self.a.request(self.b.id, "GET", "/v1/status"), {})
 
+    def test_stopping_link_interrupts_a_pending_continuity_request(self):
+        self.pair()
+        started, resume, finished = Event(), Event(), Event()
+        original = net.Request.respond
+
+        def delayed(request, code, value):
+            started.set()
+            resume.wait(10)
+            return original(request, code, value)
+
+        def client():
+            try:
+                self.a.request(self.b.id, "GET", "/v1/status", deadline=monotonic() + 60, response_timeout=60)
+            except (OSError, ValueError):
+                pass
+            finally:
+                finished.set()
+
+        with patch.object(net.Request, "respond", delayed):
+            worker = Thread(target=client, daemon=True)
+            worker.start()
+            try:
+                self.assertTrue(started.wait(3))
+                self.a.stop()
+                self.assertTrue(finished.wait(2))
+            finally:
+                resume.set()
+
     def test_files_are_complete_and_never_overwrite(self):
         self.pair()
         self.b.local("allow", self.a.id, "files")
@@ -218,13 +246,20 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(self.a.settings.backend.profile, "cotidiano")
         self.assertEqual(self.b.settings.backend.profile, "desarrollo")
         self.assertIn("active", self.a.settings.view()[self.b.id])
-        sync("resolveSettings", '{"category":"active","choice":"local"}')
+        first = {"category": "active", "choice": "local", "local": "cotidiano", "remote": "desarrollo"}
+        self.b.settings.backend.profile = "ahorro"
+        sync("resolveSettings", json.dumps(first))
+        self.assertEqual(self.b.settings.backend.profile, "ahorro")
+        sync("resolveSettings", json.dumps(first | {"remote": "ahorro"}))
         self.assertEqual(self.b.settings.backend.profile, "cotidiano")
         self.b.settings.backend.profile = "ahorro"
         sync()
         self.assertEqual(self.a.settings.backend.profile, "ahorro")
         self.a.settings.backend.profile = "desarrollo"
-        sync()
+        self.a.auto_settings(monotonic())
+        deadline = monotonic() + 5
+        while ("syncSettings", self.b.id) in self.a.jobs and monotonic() < deadline:
+            Event().wait(0.05)
         self.assertEqual(self.b.settings.backend.profile, "desarrollo")
         self.b.local("revoke", self.a.id, "settings")
         with self.assertRaises(net.Rejected):
@@ -242,6 +277,7 @@ class LinkTest(unittest.TestCase):
         self.b.local("allow", self.a.id, "terminal")
         with patch.object(link.core, "HOME", self.root):
             token = call("open", dimensions)["session"]
+        process = self.b.terminals.sessions[token].process
         data = {"session": token, **dimensions, "input": base64.b64encode(
             b"test -t 0 && printf '\\116\\111\\105\\102\\114\\101\\040\\120\\124\\131\\n'\n").decode()}
         output = b""
@@ -253,6 +289,7 @@ class LinkTest(unittest.TestCase):
         self.assertIn(b"NIEBLA PTY", output)
         self.b.local("revoke", self.a.id, "terminal")
         self.assertFalse(self.b.terminals.sessions)
+        self.assertIsNotNone(process.poll())
         with self.assertRaises(net.Rejected):
             call("exchange", data)
 
@@ -288,7 +325,8 @@ class LinkTest(unittest.TestCase):
         for name in (".env", "ignored.txt", "credential.txt", "symlink.txt"):
             self.assertFalse((b / name).exists())
         self.assertIn("different.txt", self.a.projects.view()[self.b.id]["work"])
-        sync("resolveProject", json.dumps({"project": "work", "path": "different.txt", "choice": "local"}))
+        conflict = self.a.projects.view()[self.b.id]["work"]["different.txt"]
+        sync("resolveProject", json.dumps({"project": "work", "path": "different.txt", "choice": "local", **conflict}))
         self.assertEqual((b / "different.txt").read_text(), "edicion local\n")
         self.assertEqual(len(list((self.b.directory / "project-conflicts").iterdir())), 1)
         (a / "equal.txt").write_text("cambio A\n")
@@ -300,7 +338,7 @@ class LinkTest(unittest.TestCase):
         conflicts = self.a.projects.view()[self.b.id]["work"]
         self.assertIn("equal.txt", conflicts)
         self.assertIn("source.txt", conflicts)
-        sync("resolveProject", json.dumps({"project": "work", "path": "source.txt", "choice": "remote"}))
+        sync("resolveProject", json.dumps({"project": "work", "path": "source.txt", "choice": "remote", **conflicts["source.txt"]}))
         self.assertEqual((a / "source.txt").read_bytes(), large)
         with patch.object(link.core, "spawn") as spawn:
             sync("openProject")

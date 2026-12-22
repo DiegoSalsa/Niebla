@@ -88,6 +88,18 @@ class Settings(QObject):
         return [str(path) for path in core.project_paths()]
 
     @Slot(result=str)
+    def settingsRevision(self):
+        paths = [core.NIEBLA / name for name in ("profiles.json", "active.json", "weather.json")]
+        paths.extend(core.CONFIG / name for name in ("kdeglobals", "kwinrc", "plasma-org.kde.plasma.desktop-appletsrc"))
+        stamps = []
+        for path in paths:
+            try:
+                stamps.append(str(path.stat().st_mtime_ns))
+            except OSError:
+                stamps.append("0")
+        return ":".join(stamps)
+
+    @Slot(result=str)
     def active_profile(self):
         return core.current_profile()
 

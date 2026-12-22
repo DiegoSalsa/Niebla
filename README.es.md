@@ -22,9 +22,9 @@ cd Niebla
 
 Consulta la [lista de dependencias para Fedora](docs/install.md#fedora-dependencies) y la [configuración de ciudad](docs/install.md#city-and-weather). Más abajo están la [instalación por componentes](#instalar-y-recuperar) y las [instrucciones de recuperación](#copias-de-seguridad).
 
-## Niebla Link
+## Niebla Link 1.1 · Continuidad
 
-El módulo opcional conecta equipos Linux en la misma red local. Permite emparejarlos, enviar texto del portapapeles y archivos, y consultar CPU, RAM y GPU con permisos por equipo. [Instalación y uso de Niebla Link](docs/niebla-link.md)
+El módulo opcional conecta equipos Linux en la misma red local. Permite emparejarlos, enviar texto del portapapeles y archivos, consultar CPU, RAM y GPU, sincronizar ajustes de Niebla, abrir una terminal remota en Konsole, continuar proyectos y encender equipos compatibles con Wake-on-LAN. Las capacidades están sujetas a permisos por equipo. [Instalación y uso de Niebla Link](docs/niebla-link.md)
 
 ## Instala Niebla con tu agente
 

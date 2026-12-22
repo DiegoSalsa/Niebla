@@ -111,6 +111,11 @@ ColumnLayout {
         visible: link.enabledByUser && !!link.state.id
         spacing: 8
 
+        C.Label {
+            text: link.state.version === "1.1" ? qsTr("1.1 · Continuidad") : ""
+            visible: !!text
+            color: "#c9adeb"
+        }
         C.Label { text: qsTr("Código de este equipo"); font.weight: Font.DemiBold }
         C.TextField {
             Layout.fillWidth: true
@@ -205,15 +210,15 @@ ColumnLayout {
                     required property var modelData
                     visible: link.selected?.paired === true
                     title: modelData.name
-                    toggle: true
+                    toggle: modelData.key !== "terminal" || (link.selected?.allowed || []).includes("terminal")
+                    action: qsTr("Autorizar")
                     value: (link.selected?.allowed || []).includes(modelData.key)
+                    onActivated: {
+                        terminalPermission.peer = link.selectedId;
+                        terminalPermission.open();
+                    }
                     onSwitched: allowed => {
-                        if (allowed && modelData.key === "terminal") {
-                            terminalPermission.peer = link.selectedId;
-                            terminalPermission.open();
-                        } else {
-                            link.act(allowed ? "allow" : "revoke", link.selectedId, modelData.key);
-                        }
+                        link.act(allowed ? "allow" : "revoke", link.selectedId, modelData.key);
                     }
                 }
             }
@@ -294,7 +299,12 @@ ColumnLayout {
                     text: qsTr("Sincronizar ahora")
                     enabled: link.selected?.status === "online" && !link.selected.busy
                              && (link.selected?.settingsCategories || []).length > 0
-                    onClicked: link.act("syncSettings", link.selectedId, JSON.stringify(link.selected.settingsCategories))
+                    onClicked: {
+                        manualSettings.peer = link.selectedId;
+                        manualSettings.available = link.selected.settingsCategories.slice();
+                        manualSettings.categories = manualSettings.available.slice();
+                        manualSettings.open();
+                    }
                 }
                 Repeater {
                     model: Object.keys(link.selected?.settingsConflicts || {})
@@ -417,6 +427,38 @@ ColumnLayout {
     }
 
     C.Dialog {
+        id: manualSettings
+        property string peer
+        property var available: []
+        property var categories: []
+        parent: C.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(430, parent.width - 36)
+        modal: true
+        title: qsTr("Seleccionar ajustes para sincronizar")
+        standardButtons: C.Dialog.Ok | C.Dialog.Cancel
+        onAccepted: {
+            if (categories.length) link.act("syncSettings", peer, JSON.stringify(categories));
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            Repeater {
+                model: link.settingCategories.filter(category => manualSettings.available.includes(category.key))
+                C.CheckBox {
+                    required property var modelData
+                    text: modelData.name
+                    checked: manualSettings.categories.includes(modelData.key)
+                    onToggled: {
+                        let selected = manualSettings.categories.filter(key => key !== modelData.key);
+                        if (checked) selected.push(modelData.key);
+                        manualSettings.categories = selected;
+                    }
+                }
+            }
+        }
+    }
+
+    C.Dialog {
         id: shareProject
         property string peer
         property string folder
@@ -480,7 +522,7 @@ ColumnLayout {
                     enabled: !!projectConflict.values.local
                     onClicked: {
                         link.act("resolveProject", projectConflict.peer, JSON.stringify({project: projectConflict.project,
-                            path: projectConflict.file, choice: "local"}));
+                            path: projectConflict.file, choice: "local", local: projectConflict.values.local, remote: projectConflict.values.remote}));
                         projectConflict.close();
                     }
                 }
@@ -489,7 +531,7 @@ ColumnLayout {
                     enabled: !!projectConflict.values.remote
                     onClicked: {
                         link.act("resolveProject", projectConflict.peer, JSON.stringify({project: projectConflict.project,
-                            path: projectConflict.file, choice: "remote"}));
+                            path: projectConflict.file, choice: "remote", local: projectConflict.values.local, remote: projectConflict.values.remote}));
                         projectConflict.close();
                     }
                 }
@@ -541,14 +583,16 @@ ColumnLayout {
                 C.Button {
                     text: qsTr("Conservar este equipo")
                     onClicked: {
-                        link.act("resolveSettings", settingConflict.peer, JSON.stringify({category: settingConflict.category, choice: "local"}));
+                        link.act("resolveSettings", settingConflict.peer, JSON.stringify({category: settingConflict.category, choice: "local",
+                            local: settingConflict.values.local, remote: settingConflict.values.remote}));
                         settingConflict.close();
                     }
                 }
                 C.Button {
                     text: qsTr("Usar el otro equipo")
                     onClicked: {
-                        link.act("resolveSettings", settingConflict.peer, JSON.stringify({category: settingConflict.category, choice: "remote"}));
+                        link.act("resolveSettings", settingConflict.peer, JSON.stringify({category: settingConflict.category, choice: "remote",
+                            local: settingConflict.values.local, remote: settingConflict.values.remote}));
                         settingConflict.close();
                     }
                 }
