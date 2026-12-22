@@ -27,12 +27,13 @@ import niebla_link_projects as project_sync
 import niebla_link_settings as settings_sync
 import niebla_link_terminal as terminal
 import niebla_link_transport as net
+import niebla_link_wake as wake
 from niebla_privacy import CREDENTIAL, deny_text
 
 NAME = "org.niebla.Link"
 PATH = "/org/niebla/Link"
 PROPERTIES = "org.freedesktop.DBus.Properties"
-CAPABILITIES = {"clipboard", "files", "metrics", "settings", "terminal", "projects"}
+CAPABILITIES = {"clipboard", "files", "metrics", "settings", "terminal", "projects", "wake"}
 SENSOR_SERVICE = "org.kde.ksystemstats1"
 SENSOR_PATH = "/org/kde/ksystemstats1"
 SENSORS = {"cpu/all/usage": "cpu", "memory/physical/usedPercent": "ram", "gpu/all/usage": "gpu"}
@@ -192,6 +193,7 @@ class Link:
         self.settings_due = {}
         self.terminals = terminal.Terminals()
         self.projects = project_sync.Projects(directory)
+        self.wake_info = wake.WakeInfo()
         self.server_tls = self.trust(self.peers)
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="link-client")
         self.terminal_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="link-terminal")
@@ -339,6 +341,7 @@ class Link:
                     "settingsConflicts": conflicts.get(peer, {}) if saved else {},
                     "sharedProjects": [{"name": name, "path": path} for name, path in saved.get("projects", {}).items()] if saved else [],
                     "projectConflicts": project_conflicts.get(peer, {}) if saved else {},
+                    "canWake": bool(saved.get("wake")) if saved else False,
                 })
             return {"id": self.id, "devices": devices, "discovery": len(self.avahi) == 2, "error": self.error}
 
@@ -450,7 +453,7 @@ class Link:
                 self.settings_due.pop(peer, None)
                 return
             if action not in {"pair", "monitor", "sendText", "sendFile", "syncSettings", "resolveSettings",
-                              "syncProject", "resolveProject", "openProject"}:
+                              "syncProject", "resolveProject", "openProject", "wake"}:
                 raise ValueError("Operación inválida.")
             if action != "pair":
                 self.require(peer)
@@ -521,6 +524,16 @@ class Link:
             ticket = self.ticket(peer, None)
         return self.request(peer, "POST", f"/v1/terminal/{action}", value.encode(), ticket=ticket)
 
+    def remember_wake(self, peer, result, ticket):
+        try:
+            targets = wake.validate_targets(result.get("wake", []))
+        except (TypeError, ValueError):
+            targets = []
+        with self.lock:
+            saved = self.require(peer, ticket=ticket)
+            if saved.get("wake", []) != targets:
+                self.update_peers(self.peers | {peer: saved | {"wake": targets}})
+
     def project_root(self, peer, alias, ticket, expected=None):
         project_sync.alias_name(alias)
         with self.lock:
@@ -589,8 +602,9 @@ class Link:
                 except net.Rejected as error:
                     if error.code != 403:
                         raise
-                    self.request(peer, "GET", "/v1/status", ticket=ticket, deadline=deadline)
+                    result = self.request(peer, "GET", "/v1/status", ticket=ticket, deadline=deadline)
                     readings = {}
+                self.remember_wake(peer, result, ticket)
                 with self.lock:
                     if peer in self.peers:
                         self.metrics[peer] = (readings, time.monotonic())
@@ -608,6 +622,12 @@ class Link:
                 message = self.exchange_settings(peer, value, action == "resolveSettings", ticket)
             elif action in ("syncProject", "resolveProject", "openProject"):
                 message = self.exchange_project(peer, action, value, ticket)
+            elif action == "wake":
+                with self.lock:
+                    saved = self.require(peer, ticket=ticket)
+                    targets = saved.get("wake", [])
+                count = wake.send(targets, self.interfaces)
+                message = f"Paquete de encendido enviado por {count} interfaz(es)."
             else:
                 self.send_file(peer, value, ticket)
                 message = "Archivo entregado."
@@ -811,12 +831,20 @@ class Link:
         except KeyError:
             raise net.Rejected(404, "Operación desconocida.") from None
         with self.lock:
-            self.require(peer, cap)
+            saved = self.require(peer, cap)
             ticket = self.ticket(peer, cap)
-            if cap == "metrics":
-                return self.sensor_read()
             if cap == "settings":
                 categories = self.peers[peer].get("settings", {}).get("categories", [])
+            wake_allowed = "wake" in saved["allowed"]
+        if cap in (None, "metrics"):
+            response = self.sensor_read() if cap == "metrics" else {}
+            if wake_allowed:
+                targets = self.wake_info.get()
+                with self.lock:
+                    saved = self.require(peer, cap, ticket)
+                    if "wake" in saved["allowed"]:
+                        response = response | {"wake": targets}
+            return response
         if cap == "terminal":
             def authorize():
                 with self.lock:

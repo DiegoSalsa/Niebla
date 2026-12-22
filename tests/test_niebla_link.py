@@ -20,6 +20,7 @@ import niebla_link_discovery as discovery
 import niebla_link_projects as projects
 import niebla_link_settings as settings_sync
 import niebla_link_transport as net
+import niebla_link_wake as wake
 
 
 def available_ports():
@@ -309,6 +310,34 @@ class LinkTest(unittest.TestCase):
         self.b.local("revoke", self.a.id, "projects")
         with self.assertRaises(net.Rejected):
             sync()
+
+    def test_wake_info_is_authorized_and_persists_for_offline_peer(self):
+        self.pair()
+        targets = [{"mac": "02:11:22:33:44:55", "address": "192.0.2.9/24"}]
+        self.assertEqual(self.a.request(self.b.id, "GET", "/v1/status"), {})
+        self.b.local("allow", self.a.id, "wake")
+        with patch.object(self.b.wake_info, "get", return_value=targets):
+            self.a.work("monitor", self.b.id, "", self.a.ticket(self.b.id, None))
+        self.assertTrue(self.a.state()["devices"][0]["canWake"])
+        self.a.discovery_event(self.b.id, "lan", None)
+        with patch.object(wake, "send", return_value=1) as send:
+            self.a.work("wake", self.b.id, "", self.a.ticket(self.b.id, None))
+            self.assertEqual(send.call_args.args[0], targets)
+        self.b.local("revoke", self.a.id, "wake")
+        self.advertise()
+        self.a.work("monitor", self.b.id, "", self.a.ticket(self.b.id, None))
+        self.assertFalse(self.a.state()["devices"][0]["canWake"])
+
+    def test_wake_magic_packet_is_sent_only_on_matching_lan(self):
+        targets = [{"mac": "02:11:22:33:44:55", "address": "192.0.2.9/24"}]
+        packet = b"\xff" * 6 + bytes.fromhex("021122334455") * 16
+        self.assertEqual(wake.magic_packet(targets[0]["mac"]), packet)
+        with patch.object(wake.socket, "socket") as factory:
+            self.assertEqual(wake.send(targets, [IPv4Interface("192.0.2.21/24")]), 1)
+            connection = factory.return_value.__enter__.return_value
+            connection.sendto.assert_called_once_with(packet, ("192.0.2.255", 9))
+        with self.assertRaises(ValueError):
+            wake.send(targets, [IPv4Interface("198.51.100.21/24")])
 
 
 if __name__ == "__main__":

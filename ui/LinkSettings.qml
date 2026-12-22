@@ -198,7 +198,8 @@ ColumnLayout {
                     { key: "metrics", name: qsTr("Consultar mi CPU, RAM y GPU") },
                     { key: "settings", name: qsTr("Sincronizar mis ajustes de Niebla") },
                     { key: "terminal", name: qsTr("Abrir una terminal de mi usuario") },
-                    { key: "projects", name: qsTr("Continuar mis proyectos compartidos") }
+                    { key: "projects", name: qsTr("Continuar mis proyectos compartidos") },
+                    { key: "wake", name: qsTr("Permitir preparar mi encendido remoto") }
                 ]
                 SettingRow {
                     required property var modelData
@@ -254,6 +255,14 @@ ColumnLayout {
                 enabled: link.selected?.status === "online"
                 text: qsTr("Abrir terminal remota")
                 onClicked: link.act("openTerminal", link.selectedId, "")
+            }
+            SettingRow {
+                visible: link.selected?.paired === true
+                title: qsTr("Wake-on-LAN")
+                detail: link.selected?.canWake ? qsTr("Datos de encendido guardados") : qsTr("Autoriza el encendido en el otro equipo mientras esté conectado")
+                action: qsTr("Encender equipo")
+                enabled: !!link.selected?.canWake && !link.selected.available
+                onActivated: link.act("wake", link.selectedId, "")
             }
 
             ColumnLayout {
