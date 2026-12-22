@@ -15,6 +15,7 @@ ColumnLayout {
     readonly property string path: "/org/niebla/Link"
     readonly property var state: decode(status.properties.State)
     readonly property var devices: state.devices || []
+    readonly property var desktop: state.desktop || ({})
     readonly property var selected: devices.find(device => device.id === selectedId)
     property string selectedId
     property bool enabledByUser: settings.linkEnabled()
@@ -112,7 +113,7 @@ ColumnLayout {
         spacing: 8
 
         C.Label {
-            text: link.state.version === "1.1" ? qsTr("1.1 · Continuidad") : ""
+            text: link.state.version === "1.2" ? qsTr("1.2 · Escritorio compartido") : link.state.version === "1.1" ? qsTr("1.1 · Continuidad") : ""
             visible: !!text
             color: "#c9adeb"
         }
@@ -204,18 +205,24 @@ ColumnLayout {
                     { key: "settings", name: qsTr("Sincronizar mis ajustes de Niebla") },
                     { key: "terminal", name: qsTr("Abrir una terminal de mi usuario") },
                     { key: "projects", name: qsTr("Continuar mis proyectos compartidos") },
-                    { key: "wake", name: qsTr("Permitir preparar mi encendido remoto") }
+                    { key: "wake", name: qsTr("Permitir preparar mi encendido remoto") },
+                    { key: "input", name: qsTr("Controlar mi teclado y puntero") }
                 ]
                 SettingRow {
                     required property var modelData
                     visible: link.selected?.paired === true
                     title: modelData.name
-                    toggle: modelData.key !== "terminal" || (link.selected?.allowed || []).includes("terminal")
+                    toggle: !["terminal", "input"].includes(modelData.key) || (link.selected?.allowed || []).includes(modelData.key)
                     action: qsTr("Autorizar")
                     value: (link.selected?.allowed || []).includes(modelData.key)
                     onActivated: {
-                        terminalPermission.peer = link.selectedId;
-                        terminalPermission.open();
+                        if (modelData.key === "input") {
+                            inputPermission.peer = link.selectedId;
+                            inputPermission.open();
+                        } else {
+                            terminalPermission.peer = link.selectedId;
+                            terminalPermission.open();
+                        }
                     }
                     onSwitched: allowed => {
                         link.act(allowed ? "allow" : "revoke", link.selectedId, modelData.key);
@@ -270,6 +277,39 @@ ColumnLayout {
                 onActivated: link.act("wake", link.selectedId, "")
             }
 
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: link.selected?.paired === true && (link.selected?.allowed || []).includes("input")
+                C.Label { text: qsTr("Mouse y teclado compartidos"); font.weight: Font.DemiBold }
+                SettingRow {
+                    title: qsTr("Habilitar periféricos")
+                    detail: link.selected?.inputConnected ? qsTr("Conectado por TLS") : qsTr("Autoriza ambos equipos en el portal de Wayland")
+                    toggle: true; value: link.selected?.inputEnabled || false
+                    onSwitched: enabled => link.act("inputOptions", link.selectedId, JSON.stringify({enabled: enabled,
+                        automatic: enabled && (link.selected?.desktopOptions?.input?.automatic || false)}))
+                }
+                SettingRow {
+                    title: qsTr("Activación automática de periféricos")
+                    toggle: true; value: link.selected?.desktopOptions?.input?.automatic || false
+                    onSwitched: automatic => link.act("inputOptions", link.selectedId, JSON.stringify({
+                        enabled: automatic || (link.selected?.inputEnabled || false), automatic: automatic}))
+                }
+                C.Label {
+                    Layout.fillWidth: true; wrapMode: Text.Wrap
+                    text: qsTr("Cruza un borde compartido para cambiar de equipo. Durante la captura, Ctrl+Alt+Mayús+Espacio cambia de destino y Ctrl+Alt+Mayús+Esc devuelve el control local.")
+                }
+                C.Label {
+                    Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                    text: link.selected?.inputError || (link.desktop.inputTarget ? qsTr("Controlando otro equipo") : link.desktop.inputSource ?
+                        qsTr("Este equipo recibe periféricos") : link.desktop.inputArmed ? qsTr("Barreras activas") : "")
+                    visible: !!text
+                }
+                C.Button {
+                    text: qsTr("Recuperar control local")
+                    enabled: !!link.desktop.inputTarget || !!link.desktop.inputSource
+                    onClicked: link.act("releaseInput", link.selectedId, "")
+                }
+            }
             ColumnLayout {
                 Layout.fillWidth: true
                 visible: link.selected?.paired === true && (link.selected?.allowed || []).includes("settings")
@@ -577,6 +617,21 @@ ColumnLayout {
         }
     }
 
+    C.Dialog {
+        id: inputPermission
+        property string peer
+        parent: C.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(460, parent.width - 36)
+        modal: true
+        title: qsTr("Autorizar periféricos compartidos")
+        standardButtons: C.Dialog.Ok | C.Dialog.Cancel
+        onAccepted: link.act("allow", peer, "input")
+        C.Label {
+            width: parent.width; wrapMode: Text.Wrap
+            text: qsTr("Este equipo podrá controlar tu puntero y teclado cuando habilites la función y Wayland autorice la sesión. Puedes revocar el permiso y recuperar el control local.")
+        }
+    }
     C.Dialog {
         id: terminalPermission
         property string peer

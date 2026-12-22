@@ -23,6 +23,8 @@ TIMEOUT = 6
 MAX_TEXT = 64 * 1024
 MAX_JSON = 6 * MAX_TEXT + 32
 MAX_FILE = 512 * 1024 * 1024
+LIVE_PATHS = {"/v1/live/input": "input"}
+LIVE_SLOTS = 8
 DEVICE = re.compile(r"[A-Z2-7]{52}")
 PEM_END = "-----END CERTIFICATE-----"
 
@@ -179,7 +181,9 @@ class Server(ThreadingMixIn, HTTPServer):
     def __init__(self, address, port, link, public=False):
         self.link = link
         self.public = public
-        self.slots = BoundedSemaphore(4 if public else 12)
+        self.slots = BoundedSemaphore(4 if public else 12 + LIVE_SLOTS)
+        self.normal_slots = BoundedSemaphore(12)
+        self.live_slots = BoundedSemaphore(LIVE_SLOTS)
         super().__init__((address, port), Request, bind_and_activate=True)
 
     def server_bind(self):
@@ -265,7 +269,18 @@ class Request(BaseHTTPRequestHandler):
         self.header_deadline.cancel()
         self.body_started = False
         peer = device_id(self.connection.getpeercert(binary_form=True))
+        live = LIVE_PATHS.get(self.path) if method == "POST" else None
+        gate = self.server.live_slots if live else self.server.normal_slots
+        if not gate.acquire(blocking=False):
+            if method == "POST":
+                self.discard_small_body()
+            self.respond(503, {"error": "Hay demasiadas operaciones en curso."})
+            return
         try:
+            if live:
+                self.length(0)
+                self.server.link.desktop.accept(self, peer, live)
+                return
             response = self.server.link.remote(self, peer, method)
             self.respond(200, response)
         except Rejected as error:
@@ -274,6 +289,8 @@ class Request(BaseHTTPRequestHandler):
             self.respond(error.code, {"error": str(error)})
         except (OSError, ValueError, TypeError):
             self.respond(400, {"error": "Operación incompleta o datos inválidos."})
+        finally:
+            gate.release()
 
     def length(self, limit):
         values = self.headers.get_all("Content-Length", [])

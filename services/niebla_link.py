@@ -22,6 +22,7 @@ import uuid
 from gi.repository import Gio, GLib, GLibUnix
 
 import niebla_core as core
+import niebla_link_desktop as desktop_share
 import niebla_link_discovery as discovery
 import niebla_link_projects as project_sync
 import niebla_link_settings as settings_sync
@@ -31,10 +32,10 @@ import niebla_link_wake as wake
 from niebla_privacy import CREDENTIAL, deny_text
 
 NAME = "org.niebla.Link"
-LINK_VERSION = "1.1"
+LINK_VERSION = "1.2"
 PATH = "/org/niebla/Link"
 PROPERTIES = "org.freedesktop.DBus.Properties"
-CAPABILITIES = {"clipboard", "files", "metrics", "settings", "terminal", "projects", "wake"}
+CAPABILITIES = {"clipboard", "files", "metrics", "settings", "terminal", "projects", "wake", "input"}
 SENSOR_SERVICE = "org.kde.ksystemstats1"
 SENSOR_PATH = "/org/kde/ksystemstats1"
 SENSORS = {"cpu/all/usage": "cpu", "memory/physical/usedPercent": "ram", "gpu/all/usage": "gpu"}
@@ -201,6 +202,7 @@ class Link:
         self.jobs = set()
         self.servers = []
         self.connections = set()
+        self.desktop = desktop_share.Desktop(self, directory)
 
     def trust(self, peers):
         return net.tls(self.pem, server=True, certificates=[peer["certificate"] for peer in peers.values()])
@@ -230,6 +232,7 @@ class Link:
                     process.terminate()
             for connection in self.connections:
                 net.shutdown(connection)
+        self.desktop.close()
         self.terminals.close_peer()
         for server in self.servers:
             server.shutdown()
@@ -321,6 +324,9 @@ class Link:
         conflicts = self.settings.view()
         project_conflicts = self.projects.view()
         with self.lock:
+            paired_ids = tuple(self.peers)
+        desktop_state, desktop_peers = self.desktop.view(paired_ids)
+        with self.lock:
             now = time.monotonic()
             devices = []
             for peer in sorted(self.peers.keys() | self.discovered.keys()):
@@ -350,8 +356,11 @@ class Link:
                     "projectConflicts": {name: value for name, value in project_conflicts.get(peer, {}).items()
                                          if name in saved.get("projects", {})} if saved else {},
                     "canWake": bool(saved.get("wake")) if saved else False,
+                    "desktopOptions": saved.get("desktop", {}) if saved else {},
+                    **desktop_peers.get(peer, {}),
                 })
-            return {"id": self.id, "version": LINK_VERSION, "devices": devices, "discovery": len(self.avahi) == 2, "error": self.error}
+            return {"id": self.id, "version": LINK_VERSION, "devices": devices, "discovery": len(self.avahi) == 2,
+                    "error": self.error, "desktop": desktop_state}
 
     def require(self, peer, cap=None, ticket=None):
         allowed = self.peers.get(peer)
@@ -400,6 +409,30 @@ class Link:
             self.settings.forget(peer)
             self.terminals.close_peer(peer)
             self.projects.forget(peer)
+            self.desktop.revoke(peer, forget=True)
+            return
+        if action == "desktopLayout":
+            self.desktop.move(peer, json.loads(value))
+            return
+        if action == "inputOptions":
+            capability = "input"
+            options = desktop_share.configuration(json.loads(value), capability)
+            if not options["enabled"]:
+                options["automatic"] = False
+            with self.lock:
+                self.require(peer, capability) if options["enabled"] else self.require(peer)
+            self.desktop.enable(peer, capability, options)
+            try:
+                with self.lock:
+                    current = self.require(peer, capability) if options["enabled"] else self.require(peer)
+                    data = current.get("desktop", {}) | {capability: options}
+                    self.update_peers(self.peers | {peer: current | {"desktop": data}})
+            except (OSError, ValueError):
+                self.desktop.revoke(peer, capability)
+                raise
+            return
+        if action == "releaseInput":
+            self.desktop.input.recover_local()
             return
         if action in ("shareProject", "unshareProject"):
             if action == "shareProject":
@@ -453,13 +486,19 @@ class Link:
                 saved = self.require(peer)
                 allowed = set(saved["allowed"])
                 allowed.add(value) if action == "allow" else allowed.discard(value)
-                self.update_peers(self.peers | {peer: saved | {"allowed": sorted(allowed)}})
+                updated = saved | {"allowed": sorted(allowed)}
+                if action == "revoke" and value in desktop_share.CAPS:
+                    options = saved.get("desktop", {})
+                    updated["desktop"] = options | {value: options.get(value, {}) | {"enabled": False, "automatic": False}}
+                self.update_peers(self.peers | {peer: updated})
                 if action == "revoke":
                     self.permissions[peer][value] = object()
                     if value == "clipboard":
                         self.texts.pop(peer, None)
             if action == "revoke" and value == "terminal":
                 self.terminals.close_peer(peer)
+            if action == "revoke" and value in desktop_share.CAPS:
+                self.desktop.revoke(peer, value)
             return
         with self.lock:
             if action == "openTerminal":
@@ -640,6 +679,7 @@ class Link:
                 self.pair(peer, value)
                 message = "Identidad verificada. Confirma el código también en el otro equipo."
             elif action == "monitor":
+                self.desktop.request_geometry()
                 deadline = time.monotonic() + net.TIMEOUT
                 try:
                     result = self.request(peer, "GET", "/v1/metrics", ticket=ticket, deadline=deadline)
@@ -650,6 +690,7 @@ class Link:
                     result = self.request(peer, "GET", "/v1/status", ticket=ticket, deadline=deadline)
                     readings = {}
                 self.remember_wake(peer, result, ticket)
+                self.desktop.remember_geometry(peer, result)
                 with self.lock:
                     if peer in self.peers:
                         self.metrics[peer] = (readings, time.monotonic())
@@ -916,6 +957,7 @@ class Link:
             if cap == "settings":
                 categories = self.peers[peer].get("settings", {}).get("categories", [])
             wake_allowed = "wake" in saved["allowed"]
+            input_allowed = "input" in saved["allowed"]
         if cap in (None, "metrics"):
             response = self.sensor_read() if cap == "metrics" else {}
             if wake_allowed:
@@ -924,6 +966,12 @@ class Link:
                     saved = self.require(peer, cap, ticket)
                     if "wake" in saved["allowed"]:
                         response = response | {"wake": targets}
+            if input_allowed:
+                geometry = self.desktop.advertised_screens()
+                with self.lock:
+                    saved = self.require(peer, cap, ticket)
+                    if "input" in saved["allowed"]:
+                        response = response | {"screens": geometry}
             return response
         if cap == "terminal":
             def authorize():
@@ -1012,6 +1060,7 @@ class Session:
         self.sensors.tick()
         self.link.auto_settings(now)
         self.link.terminals.expire(now)
+        self.link.desktop.tick(now)
         state = self.encode()
         if state != self.previous:
             self.previous = state
