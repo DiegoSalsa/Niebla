@@ -1,5 +1,13 @@
 # Registro de cambios
 
+## Arranque, apariencia y proyectos
+
+- Niebla Boot muestra Fedora y Windows 11 en GRUB, inicia Fedora tras 10 segundos y conserva el acceso a las opciones de recuperación y UEFI.
+- La pantalla de acceso de Plasma toma el fondo de Niebla de la configuración de mayor prioridad del gestor.
+- La paleta Ciruela y las carpetas lavanda visten Dolphin. Los controles redondos se aplican en KWin, en barras GTK compatibles y en la fila de pestañas de Firefox.
+- La Isla incorpora controles de música y actividad local. El panel, Spotlight y el lanzador comparten el descubrimiento de proyectos, incluidos los servicios de subcarpetas.
+- Proyectos permite retomar chats recientes de Codex mediante Puro Accounts. La memoria de Niebla se configura de forma opcional y admite copias privadas y restauración independiente.
+
 ## Niebla Link 1.2 · Escritorio compartido
 
 - Comparte teclado y puntero mediante los portales de Wayland, con transiciones por borde y atajos durante la captura.
