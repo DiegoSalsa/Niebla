@@ -6,6 +6,7 @@ from threading import RLock, Thread
 from time import monotonic
 
 import niebla_link_audio as audio
+import niebla_link_clipboard as clipboard
 from niebla_link_input import Input
 from niebla_link_layout import Layout, local_screens, screens
 from niebla_link_live import Channel, connect
@@ -42,12 +43,22 @@ class Desktop:
         self.audio_options = {}
         self.audio_session = None
         self.audio_peer = None
-        self.input = Input(self.layout, directory, lambda peer: self.authorize(peer, "input"), self.input_error)
+        self.input = Input(self.layout, directory, lambda peer: self.authorize(peer, "input"),
+                           clipboard_allowed=self.clipboard_allowed)
         self.closed = False
         self.initialized = False
         self.geometry_busy = False
         self.geometry_due = 0
         self.automatic_input = set()
+
+    def clipboard_allowed(self, peer):
+        with self.link.lock:
+            try:
+                self.link.require(peer, "input")
+                self.link.require(peer, "clipboardSync")
+            except net.Rejected:
+                return False
+        return clipboard.available()
 
     def authorize(self, peer, capability, ticket=None):
         with self.link.lock:
@@ -56,11 +67,6 @@ class Desktop:
             if self.closed or peer not in self.enabled[capability]:
                 raise net.Rejected(403, "La capacidad de escritorio compartido está desactivada.")
         return saved
-
-    def input_error(self, message):
-        with self.lock:
-            for peer in self.enabled["input"]:
-                self.errors[peer, "input"] = message
 
     def enable(self, peer, capability, options):
         with self.lock:
@@ -313,7 +319,8 @@ class Desktop:
         with self.input.lock:
             state = {"inputReady": self.input.ready, "inputArmed": self.input.armed,
                      "inputTarget": self.input.outgoing or "", "inputSource": self.input.incoming or "",
-                     "audioPeer": streaming or "", "layout": self.layout.view(peers)}
+                     "audioPeer": streaming or "", "layout": self.layout.view(peers),
+                     "clipboardAvailable": clipboard.available()}
             input_error = self.input.error
         return state, {peer: {"inputEnabled": peer in enabled["input"], "audioEnabled": peer in enabled["audio"],
                               "inputConnected": (peer, "input") in connected, "audioConnected": (peer, "audio") in connected,

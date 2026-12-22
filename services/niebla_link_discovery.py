@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Receive IPv4 DNS-SD replies when multicast answers fail to reach Avahi."""
+"""IPv4 LAN discovery when multicast answers fail to reach Avahi."""
 import secrets
 import socket
 import struct
@@ -10,6 +10,39 @@ import niebla_link_transport as net
 SERVICE = (b'_niebla-link', b'_tcp', b'local')
 WIRE_NAME = b''.join(bytes([len(label)]) + label for label in SERVICE) + b'\0'
 GROUP = ('224.0.0.251', 5353)
+BEACON = b'NIEBLA-LINK/1 '
+BEACON_INTERVAL = 3
+BEACON_LEASE = 15
+
+
+def beacon(identity, name):
+    return BEACON + identity.encode('ascii') + b' ' + name[:100].encode('ascii', 'replace')
+
+
+def parse_beacon(packet):
+    if not packet.startswith(BEACON) or len(packet) > len(BEACON) + 153:
+        return None
+    identity, separator, name = packet[len(BEACON):].partition(b' ')
+    try:
+        identity, name = identity.decode('ascii'), name.decode('ascii')
+    except UnicodeError:
+        return None
+    if separator and net.DEVICE.fullmatch(identity) and name and name.isprintable():
+        return identity, name
+    return None
+
+
+def broadcast(interfaces, port, packet):
+    for interface in interfaces:
+        if interface.network.prefixlen >= 31:
+            continue
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
+                connection.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                connection.bind((str(interface.ip), 0))
+                connection.sendto(packet, (str(interface.network.broadcast_address), port))
+        except OSError:
+            continue
 
 
 def read_name(packet, offset):

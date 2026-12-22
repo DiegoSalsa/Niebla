@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Shared pointer routing, keyboard handover and native Wayland input sessions."""
 import math
+from hashlib import sha256
 from queue import Empty, Full, Queue
 import select
 from threading import Event, RLock, Thread
@@ -9,15 +10,18 @@ from time import monotonic
 from gi.repository import GLib
 
 import niebla_core as core
+import niebla_link_clipboard as clipboard
 from niebla_link_ei import EI
 from niebla_link_layout import Rect, bounds, screens
 from niebla_link_live import CONTROL
-from niebla_link_portal import Portal, CAPTURE, REMOTE, SESSION
+from niebla_link_portal import Portal, CAPTURE, REMOTE, SESSION, ConsentError
 
 # Linux evdev keyboard codes for the deliberately uncommon active-capture shortcuts.
 MODIFIERS = ({29, 97}, {56, 100}, {42, 54})
 KEY_ESCAPE, KEY_SPACE = 1, 57
 MAX_BATCH = 128
+RETRY_MIN = 3
+RETRY_MAX = 30
 
 
 def number(value, maximum=65536):
@@ -109,7 +113,7 @@ class NativeInput:
             else:
                 self.armed = False
                 self.owner.deactivated()
-                self.stop()  # compositor revoked/disabled it; require reauthorization
+                self.stop()  # release capture; a new session must be authorized by the portal
 
     def read_zones(self):
         reply = self.portal.zones(self.capture_session)
@@ -194,20 +198,26 @@ class NativeInput:
 
     def run(self):
         message = ""
+        consent_denied = False
+        saved = {}
         try:
-            self.portal = Portal(self.closed)
             saved = core.read_json(self.path, {}) if self.persistent else {}
             if not isinstance(saved, dict):
                 saved = {}
+            self.portal = Portal(self.closed)
             self.capture_session, capture_token = self.portal.session(CAPTURE, self.persistent, saved.get("capture"))
+            if self.persistent:
+                saved["capture"] = capture_token
+                core.write_json(self.path, saved)
             self.portal.watch(CAPTURE, None, self.signal)
             self.portal.watch(SESSION, "Closed", self.signal, self.capture_session)
             self.capture = EI(self.portal.eis(CAPTURE, self.capture_session), False)
             remote, remote_token = self.portal.session(REMOTE, self.persistent, saved.get("remote"))
+            if self.persistent:
+                saved["remote"] = remote_token
+                core.write_json(self.path, saved)
             self.portal.watch(SESSION, "Closed", self.signal, remote)
             self.sender = EI(self.portal.eis(REMOTE, remote), True)
-            if self.persistent:
-                core.write_json(self.path, {"capture": capture_token, "remote": remote_token})
             self.read_zones()
             deadline = monotonic() + 5
             while not self.closed.is_set() and not self.sender.ready and monotonic() < deadline:
@@ -235,6 +245,9 @@ class NativeInput:
                     self.dirty.clear()
                     self.configure()
                 self.pump_ei(0.008 if self.activation is not None or self.injection is not None else 0.03)
+        except ConsentError as error:
+            consent_denied = True
+            message = str(error)
         except (OSError, RuntimeError, ValueError, KeyError, GLib.Error) as error:
             message = str(error)
         finally:
@@ -249,7 +262,8 @@ class NativeInput:
                     if self.portal:
                         self.portal.close()
                 finally:
-                    self.owner.native_closed(self, message)
+                    retryable = self.persistent and not consent_denied and bool(saved.get("capture") and saved.get("remote"))
+                    self.owner.native_closed(self, message, retryable)
 
     def pump_ei(self, timeout):
         contexts = [self.capture, self.sender]
@@ -260,13 +274,13 @@ class NativeInput:
             for event in item.read():
                 if event[0] == "frame" and item is self.capture:
                     self.owner.captured(event[1], event[2])
-                elif event[0] == "device_lost" and item is self.sender and self.injection and not item.ready:
+                elif event[0] == "device_lost" and item is self.sender and not item.ready:
                     raise RuntimeError("El compositor retiró un dispositivo remoto.")
 
 
 class Input:
-    def __init__(self, layout, directory, authorize, failed, backend=NativeInput):
-        self.layout, self.directory, self.authorize, self.failed = layout, directory, authorize, failed
+    def __init__(self, layout, directory, authorize, backend=NativeInput, clipboard_allowed=lambda _peer: False):
+        self.layout, self.directory, self.authorize = layout, directory, authorize
         self.backend = backend
         self.lock = RLock()
         self.peers = set()
@@ -275,6 +289,10 @@ class Input:
         self.native = None
         self.ready = False
         self.error = ""
+        self.automatic = False
+        self.restart_native = False
+        self.retry_at = None
+        self.retry_delay = RETRY_MIN
         self.armed = False
         self.outgoing = None
         self.incoming = None
@@ -284,13 +302,21 @@ class Input:
         self.last_local = None
         self.keys = set()
         self.absolute = None
+        self.clipboard_allowed = clipboard_allowed
+        self.clipboard_peers = set()
+        self.clipboard_serial = 0
+        self.outgoing_clipboard = self.incoming_clipboard = self.return_clipboard = None
 
     def enable(self, peers, automatic=False, retry=False):
         with self.lock:
             self.peers = set(peers)
+            self.automatic = automatic
             if retry:
                 self.error = ""
+                self.retry_at = None
+                self.retry_delay = RETRY_MIN
             if not self.peers:
+                self.return_clipboard = None
                 self.release()
                 self.end_incoming()
                 if self.native:
@@ -298,46 +324,82 @@ class Input:
                 if not automatic:
                     (self.directory / "input-portal.json").unlink(missing_ok=True)
                 return
-            if (self.native is None or not self.native.thread.is_alive()) and not self.error:
-                self.ready = False
-                self.native = self.backend(self, self.directory, automatic)
-                self.native.start()
+            if self.native and self.native.thread.is_alive():
+                if self.native.persistent != automatic or (retry and self.native.closed.is_set()):
+                    self.restart_native = True
+                    self.native.stop()
+                return
+            if self.error and (not automatic or self.retry_at is None or monotonic() < self.retry_at):
+                return
+            self.ready = False
+            self.restart_native = False
+            self.native = self.backend(self, self.directory, automatic)
+            self.native.start()
 
     def geometry(self, rectangles):
         with self.lock:
             self.layout.update(self.layout.own_id, rectangles)
-            for channel in self.channels.values():
-                self.hello(channel)
+            for peer, channel in self.channels.items():
+                self.hello(peer, channel)
 
     def native_ready(self):
         with self.lock:
             self.ready = True
             self.error = ""
+            self.retry_at = None
+            self.retry_delay = RETRY_MIN
 
-    def native_closed(self, backend, message):
+    def native_closed(self, backend, message, retryable):
         with self.lock:
             if backend is not self.native:
                 return
             self.ready = self.armed = False
+            self.return_clipboard = None
             self.release()
             self.end_incoming()
             if self.peers:
-                self.error = message or "El compositor cerró la sesión de periféricos."
+                if self.restart_native:
+                    self.error = ""
+                else:
+                    self.error = message or "El compositor cerró la sesión de periféricos."
+                    self.retry_at = None
+                    if self.automatic and retryable:
+                        self.retry_at = monotonic() + self.retry_delay
+                        self.retry_delay = min(RETRY_MAX, self.retry_delay * 2)
             channels = tuple(self.channels.values())
         for channel in channels:
             channel.close()
-        if message:
-            self.failed(message)
 
-    def hello(self, channel):
+    def hello(self, peer, channel):
         rectangles = self.layout.geometry.get(self.layout.own_id, ())
         if rectangles:
-            channel.send({"kind": "hello", "screens": [rect.as_dict() for rect in rectangles]})
+            message = {"kind": "hello", "screens": [rect.as_dict() for rect in rectangles]}
+            if self.clipboard_allowed(peer):
+                message["clipboardSync"] = True
+            channel.send(message)
+
+    def clipboard_permission_changed(self, peer):
+        with self.lock:
+            if peer in self.channels:
+                self.hello(peer, self.channels[peer])
+            if not self.clipboard_allowed(peer):
+                self.clear_clipboard(peer)
+
+    def clear_clipboard(self, peer):
+        if self.incoming == peer:
+            self.incoming_clipboard = None
+        if self.outgoing == peer:
+            self.outgoing_clipboard = None
+        if self.return_clipboard and self.return_clipboard[0] == peer:
+            self.return_clipboard = None
+
+    def shares_clipboard(self, peer):
+        return peer in self.peers and peer in self.clipboard_peers and self.clipboard_allowed(peer)
 
     def connect(self, peer, channel):
         with self.lock:
             self.channels[peer] = channel
-            self.hello(channel)
+            self.hello(peer, channel)
 
     def disconnect(self, peer, channel):
         with self.lock:
@@ -345,6 +407,8 @@ class Input:
                 return
             self.channels.pop(peer, None)
             self.ready_peers.discard(peer)
+            self.clipboard_peers.discard(peer)
+            self.clear_clipboard(peer)
             if self.outgoing == peer:
                 self.release()
             if self.incoming == peer:
@@ -369,6 +433,7 @@ class Input:
 
     def activated(self, activation, barrier, cursor):
         with self.lock:
+            self.return_clipboard = None
             if type(activation) is not int:
                 if self.native:
                     self.native.stop()
@@ -389,25 +454,46 @@ class Input:
         if old == peer:
             self.point = point
             return
+        if peer == self.layout.own_id:
+            self.release(point, return_clipboard=True)
+            return
         if old is not None:
             self.send(old, {"kind": "leave"})
         self.outgoing = None
-        if peer == self.layout.own_id:
-            self.release(point)
-            return
+        self.outgoing_clipboard = None
         if peer not in self.ready_peers:
             self.release()
             return
         x, y = self.layout.native(peer, point)
-        if not self.send(peer, {"kind": "enter", "position": [x, y]}):
+        message = {"kind": "enter", "position": [x, y]}
+        if self.shares_clipboard(peer):
+            text = clipboard.read()
+            if self.shares_clipboard(peer):
+                self.clipboard_serial += 1
+                message["clipboardSession"] = self.clipboard_serial
+                if text is not None:
+                    message["clipboard"] = text
+                self.outgoing_clipboard = (self.clipboard_serial, self.clipboard_digest(text))
+        if not self.send(peer, message):
             self.release()
             return
         self.outgoing, self.point = peer, point
 
-    def release(self, point=None):
+    @staticmethod
+    def clipboard_digest(text):
+        return sha256(text.encode()).digest() if text is not None else None
+
+    def release(self, point=None, return_clipboard=False):
         with self.lock:
             if self.outgoing is not None:
-                self.send(self.outgoing, {"kind": "leave"})
+                message = {"kind": "leave"}
+                if return_clipboard and self.outgoing_clipboard and self.shares_clipboard(self.outgoing):
+                    token, baseline = self.outgoing_clipboard
+                    message["returnClipboard"] = token
+                    self.return_clipboard = (self.outgoing, token, baseline, monotonic() + 1.5)
+                if not self.send(self.outgoing, message):
+                    self.return_clipboard = None
+            self.outgoing_clipboard = None
             activation = self.activation
             self.outgoing = self.activation = self.point = self.absolute = None
             self.keys.clear()
@@ -450,7 +536,7 @@ class Input:
                         if self.outgoing is None:
                             break
                         if a == KEY_ESCAPE:
-                            self.release()
+                            self.release(return_clipboard=True)
                         else:
                             order = [self.layout.own_id, *sorted(self.ready_peers)]
                             target = order[(order.index(self.outgoing) + 1) % len(order)]
@@ -500,6 +586,7 @@ class Input:
 
     def recover_local(self):
         with self.lock:
+            self.return_clipboard = None
             self.release()
             if self.incoming is not None:
                 self.send(self.incoming, {"kind": "deny"})
@@ -510,6 +597,7 @@ class Input:
             if self.incoming is not None and self.native:
                 self.native.post("end", self.incoming, self.generation)
             self.incoming = None
+            self.incoming_clipboard = None
             self.generation += 1
             self.refresh()
 
@@ -520,6 +608,11 @@ class Input:
             action = data.get("kind")
             if action == "hello":
                 changed = self.layout.update(peer, screens(data.get("screens")))
+                if data.get("clipboardSync") is True:
+                    self.clipboard_peers.add(peer)
+                else:
+                    self.clipboard_peers.discard(peer)
+                    self.clear_clipboard(peer)
                 fresh = peer not in self.ready_peers
                 self.ready_peers.add(peer)
                 if changed or fresh:
@@ -533,8 +626,17 @@ class Input:
                     self.send(peer, {"kind": "deny"})
                     return
                 self.end_incoming()
+                self.return_clipboard = None
                 self.incoming = peer
                 self.generation += 1
+                token = data.get("clipboardSession")
+                if type(token) is int and token > 0 and self.shares_clipboard(peer):
+                    text = data.get("clipboard")
+                    if clipboard.safe_text(text) and clipboard.write(text):
+                        baseline = text
+                    else:
+                        baseline = clipboard.read()
+                    self.incoming_clipboard = (token, self.clipboard_digest(baseline))
                 if not self.native.post("begin", peer, self.generation, xy):
                     self.end_incoming()
                     self.send(peer, {"kind": "deny"})
@@ -545,7 +647,23 @@ class Input:
                     self.send(peer, {"kind": "deny"})
             elif action == "leave":
                 if self.incoming == peer:
+                    if self.incoming_clipboard and self.shares_clipboard(peer):
+                        token, baseline = self.incoming_clipboard
+                        if data.get("returnClipboard") == token:
+                            text = clipboard.read()
+                            if (text is not None and self.clipboard_digest(text) != baseline
+                                    and self.shares_clipboard(peer)):
+                                self.send(peer, {"kind": "clipboardReturn", "clipboardSession": token, "clipboard": text})
                     self.end_incoming()
+            elif action == "clipboardReturn":
+                pending = self.return_clipboard
+                if pending and pending[:2] == (peer, data.get("clipboardSession")):
+                    self.return_clipboard = None
+                    text = data.get("clipboard")
+                    if (monotonic() <= pending[3] and self.outgoing is None and self.incoming is None
+                            and self.shares_clipboard(peer) and clipboard.safe_text(text)
+                            and self.clipboard_digest(clipboard.read()) == pending[2] and self.shares_clipboard(peer)):
+                        clipboard.write(text)
             elif action == "deny":
                 if self.outgoing == peer:
                     self.release()

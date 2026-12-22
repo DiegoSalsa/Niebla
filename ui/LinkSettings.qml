@@ -305,6 +305,12 @@ ColumnLayout {
                     onSwitched: automatic => link.act("inputOptions", link.selectedId, JSON.stringify({
                         enabled: automatic || (link.selected?.inputEnabled || false), automatic: automatic}))
                 }
+                SettingRow {
+                    title: qsTr("Portapapeles compartido al cambiar de equipo")
+                    detail: link.desktop.clipboardAvailable ? qsTr("Actívalo en ambos equipos · texto de hasta 64 KiB") : qsTr("Requiere el paquete wl-clipboard")
+                    toggle: true; value: (link.selected?.allowed || []).includes("clipboardSync")
+                    onSwitched: allowed => link.act(allowed ? "allow" : "revoke", link.selectedId, "clipboardSync")
+                }
                 C.Label {
                     Layout.fillWidth: true; wrapMode: Text.Wrap
                     text: qsTr("Cruza un borde compartido para cambiar de equipo. Durante la captura, Ctrl+Alt+Mayús+Espacio cambia de destino y Ctrl+Alt+Mayús+Esc devuelve el control local.")

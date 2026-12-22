@@ -43,6 +43,14 @@ def available_ports():
 
 
 class DiscoveryTest(unittest.TestCase):
+    def test_broadcast_advertises_the_public_identity_and_name(self):
+        identity = "A" * 52
+        packet = discovery.beacon(identity, "notebook")
+        self.assertEqual(discovery.parse_beacon(packet), (identity, "notebook"))
+        self.assertIsNone(discovery.parse_beacon(discovery.beacon("invalid", "notebook")))
+        self.assertIsNone(discovery.parse_beacon(packet + b"\n"))
+        self.assertIsNone(discovery.parse_beacon(packet + b"x" * 200))
+
     def test_unicast_dns_sd_requires_the_advertised_ipv4_address(self):
         identity = "A" * 52
         question = discovery.WIRE_NAME + struct.pack("!HH", 12, 1)

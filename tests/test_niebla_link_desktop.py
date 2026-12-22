@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 from ipaddress import IPv4Interface
+import json
 from pathlib import Path
 import socket
 import sys
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
 
 import niebla_link as link
 import niebla_link_audio as audio
+import niebla_link_clipboard as clipboard
 from niebla_link_input import Input, validate_events
 from niebla_link_layout import Layout, Rect, screens
 import niebla_link_live as live
@@ -63,6 +65,47 @@ class StubChannel:
 
 
 class InputTest(unittest.TestCase):
+    def test_automatic_input_recovers_after_native_session_loss(self):
+        with tempfile.TemporaryDirectory() as directory:
+            backend = Mock(side_effect=lambda _owner, _dir, persistent: Mock(persistent=persistent))
+            ui = Input(Layout(Path(directory), OWN), Path(directory), lambda _peer: None, backend)
+            ui.enable({RIGHT}, automatic=True)
+            original = ui.native
+            ui.native_ready()
+            original.thread.is_alive.return_value = False
+            with patch("niebla_link_input.monotonic", return_value=100):
+                ui.native_closed(original, "device lost", retryable=True)
+                ui.enable({RIGHT}, automatic=True)
+            self.assertFalse(ui.ready)
+            self.assertEqual(backend.call_count, 1)
+            with patch("niebla_link_input.monotonic", return_value=104):
+                ui.enable({RIGHT}, automatic=True)
+                self.assertEqual(backend.call_count, 2)
+                ui.native_ready()
+                self.assertTrue(ui.ready)
+                self.assertFalse(ui.error)
+                ui.native.thread.is_alive.return_value = False
+                ui.native_closed(ui.native, "consent denied", retryable=False)
+            with patch("niebla_link_input.monotonic", return_value=200):
+                ui.enable({RIGHT}, automatic=True)
+                self.assertEqual(backend.call_count, 2)
+                ui.enable({RIGHT}, automatic=True, retry=True)
+                self.assertEqual(backend.call_count, 3)
+
+    def test_enabling_automatic_input_recreates_the_session_with_persistence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            backend = Mock(side_effect=lambda _owner, _dir, persistent: Mock(persistent=persistent))
+            ui = Input(Layout(Path(directory), OWN), Path(directory), lambda _peer: None, backend)
+            ui.enable({RIGHT})
+            original = ui.native
+            ui.enable({RIGHT}, automatic=True, retry=True)
+            original.stop.assert_called_once()
+            original.thread.is_alive.return_value = False
+            ui.native_closed(original, "", retryable=False)
+            ui.enable({RIGHT}, automatic=True)
+            self.assertTrue(ui.native.persistent)
+            self.assertEqual(backend.call_count, 2)
+
     def test_pointer_and_keyboard_routing_and_emergency_release(self):
         with tempfile.TemporaryDirectory() as directory:
             layout = Layout(Path(directory), OWN)
@@ -70,7 +113,7 @@ class InputTest(unittest.TestCase):
                 layout.update(ident, (Rect(0, 0, 100, 100),))
             layout.move(RIGHT, {"x": 100, "y": 0}, [RIGHT])
             layout.move(FAR, {"x": 200, "y": 0}, [RIGHT, FAR])
-            ui = Input(layout, Path(directory), lambda _peer: None, Mock())
+            ui = Input(layout, Path(directory), lambda _peer: None)
             ui.native, ui.ready = Mock(), True
             ui.peers = {RIGHT, FAR}
             right, far = StubChannel(), StubChannel()
@@ -100,7 +143,7 @@ class InputTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             layout = Layout(Path(directory), OWN)
             layout.update(OWN, (Rect(0, 0, 100, 100),))
-            ui = Input(layout, Path(directory), lambda _peer: None, Mock())
+            ui = Input(layout, Path(directory), lambda _peer: None)
             channel = StubChannel()
             ui.native, ui.ready, ui.peers = Mock(), True, {RIGHT}
             ui.connect(RIGHT, channel)
@@ -112,6 +155,88 @@ class InputTest(unittest.TestCase):
             self.assertFalse(ui.injection_allowed(RIGHT, previous))
             self.assertEqual(ui.native.post.call_args.args, ("end", RIGHT, previous))
             self.assertEqual(channel.messages[-1], {"kind": "deny"})
+
+    def test_clipboard_follows_control_and_returns_changed_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            nodes = []
+            permissions = {OWN, RIGHT}
+            for own, peer in ((OWN, RIGHT), (RIGHT, OWN)):
+                folder = Path(directory) / own
+                folder.mkdir()
+                layout = Layout(folder, own)
+                for ident in (own, peer):
+                    layout.update(ident, (Rect(0, 0, 100, 100),))
+                layout.move(peer, {"x": 100, "y": 0}, [peer])
+                ui = Input(layout, folder, lambda _: None, clipboard_allowed=lambda ident: ident in permissions)
+                ui.native, ui.ready, ui.peers = Mock(), True, {peer}
+                channel = StubChannel()
+                ui.connect(peer, channel)
+                nodes.append((ui, channel))
+            (a, to_b), (b, to_a) = nodes
+            a.receive(RIGHT, live.CONTROL, to_a.messages[-1])
+            b.receive(OWN, live.CONTROL, to_b.messages[-1])
+
+            initial = "Texto copiado\ncon acentos: áéí\n"
+            with patch.object(clipboard, "read", return_value=initial):
+                a.activated(12, a.barriers()[1], (100, 40))
+            message = to_b.messages[-1]
+            self.assertEqual(message["clipboard"], initial)
+            with patch.object(clipboard, "write", return_value=True) as write:
+                b.receive(OWN, live.CONTROL, message)
+                write.assert_called_once_with(initial)
+            self.assertEqual(b.native.post.call_args.args[0], "begin")
+
+            a.switch(OWN, (99, 40))
+            updated = "Texto distinto copiado en el notebook."
+            with patch.object(clipboard, "read", return_value=updated):
+                b.receive(OWN, live.CONTROL, to_b.messages[-1])
+            returned = to_a.messages[-1]
+            self.assertEqual(returned["clipboard"], updated)
+            with patch.object(clipboard, "read", return_value=initial), patch.object(clipboard, "write") as write:
+                a.receive(RIGHT, live.CONTROL, returned)
+                write.assert_called_once_with(updated)
+                a.receive(RIGHT, live.CONTROL, returned)  # the reply is single-use
+                write.assert_called_once()
+
+            # Revocation on one side continues to allow pointer handovers.
+            permissions.remove(OWN)
+            b.clipboard_permission_changed(OWN)
+            a.receive(RIGHT, live.CONTROL, to_a.messages[-1])
+            with patch.object(clipboard, "read") as read, patch.object(clipboard, "write") as write:
+                a.activated(13, a.barriers()[1], (100, 40))
+                read.assert_not_called()
+                self.assertEqual(to_b.messages[-1], {"kind": "enter", "position": [0, 40]})
+                b.receive(OWN, live.CONTROL, message)  # even a stale authorized message is ignored
+                write.assert_not_called()
+
+
+class ClipboardTest(unittest.TestCase):
+    def test_wayland_clipboard_preserves_text_and_filters_sensitive_data(self):
+        formats = b"text/plain;charset=utf-8\nUTF8_STRING\n"
+        text = "Español\ntexto con espacio al final \n"
+        with patch.object(clipboard, "read_command", side_effect=[formats, text.encode(), formats]) as command:
+            self.assertEqual(clipboard.read(), text)
+            self.assertEqual(command.call_args_list[1].args[0], ["--no-newline", "--type", "text/plain;charset=utf-8"])
+        with patch.object(clipboard, "read_command", return_value=formats + b"application/x-kde-passwordManagerHint\n") as command:
+            self.assertIsNone(clipboard.read())
+            command.assert_called_once()
+        for value in ("api_key=dummy", "\x00invalid", "a " * net.MAX_TEXT, "\ud800"):
+            self.assertFalse(clipboard.safe_text(value))
+        with patch.object(clipboard, "read_command", side_effect=[formats, b"api_key=dummy", formats]):
+            self.assertIsNone(clipboard.read())
+        with patch.object(clipboard.subprocess, "run") as run:
+            self.assertFalse(clipboard.write("password=secret"))
+            run.assert_not_called()
+            self.assertTrue(clipboard.write(text))
+            self.assertEqual(run.call_args.kwargs["input"], text.encode())
+
+    def test_handover_frames_fit_the_full_clipboard_text_limit(self):
+        text = "a " + "\x01" * (net.MAX_TEXT - 2)
+        self.assertTrue(clipboard.safe_text(text))
+        payload = json.dumps({"kind": "enter", "position": [1, 2], "clipboardSession": 42,
+                              "clipboard": text}).encode()
+        framed = live.encode(live.CONTROL, payload)
+        self.assertEqual(list(live.Decoder().feed(framed)), [(live.CONTROL, payload)])
 
 
 class TransportTest(unittest.TestCase):

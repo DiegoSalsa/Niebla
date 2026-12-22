@@ -190,6 +190,7 @@ def install_link():
     text(LINK_UNIT, f"""[Unit]
 Description=Niebla Link
 PartOf=graphical-session.target
+After=plasma-core.target
 ConditionPathExists={str(core.LINK_ENABLED).replace("%", "%%")}
 
 [Service]

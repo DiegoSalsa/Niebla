@@ -3,6 +3,8 @@
 ## Niebla Link 1.2 · Escritorio compartido
 
 - Comparte teclado y puntero mediante los portales de Wayland, con transiciones por borde y atajos durante la captura.
+- Comparte el portapapeles de texto automáticamente al pasar el control entre equipos que autoricen esta función.
+- Mejora el descubrimiento en la LAN y la recuperación de las sesiones de periféricos tras una desconexión.
 - Conserva la distribución de pantallas en un editor visual con posiciones relativas.
 - Añade audio bidireccional mediante PipeWire para toda la reproducción o aplicaciones seleccionadas.
 - Corrige la ruta de retorno de audio mediante `pacat` para reproducir en la salida física ya seleccionada.

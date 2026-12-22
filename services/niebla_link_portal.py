@@ -14,6 +14,10 @@ REQUEST = "org.freedesktop.portal.Request"
 DEVICES = 3  # keyboard + pointer; no screen cast or clipboard requested
 
 
+class ConsentError(RuntimeError):
+    """The user or compositor did not grant the requested permission."""
+
+
 def variant(signature, value):
     return GLib.Variant(signature, value)
 
@@ -81,10 +85,12 @@ class Portal:
                     self.call(REQUEST, "Close", "()", (), path=handle, timeout=1000)
                 except GLib.Error:
                     pass
-                raise RuntimeError("Se canceló o agotó la autorización de Wayland.")
+                error = ConsentError if method in ("CreateSession", "SelectDevices", "Start") and not self.stopped.is_set() else RuntimeError
+                raise error("Se canceló o agotó la autorización de Wayland.")
             code, result = response[0]
             if code != 0:
-                raise RuntimeError("El compositor no autorizó la sesión solicitada.")
+                error = ConsentError if method in ("CreateSession", "SelectDevices", "Start") else RuntimeError
+                raise error("El compositor no autorizó la sesión solicitada.")
             return result
         finally:
             self.connection.signal_unsubscribe(ident)
@@ -120,7 +126,7 @@ class Portal:
             result = self.request(REMOTE, "Start", "(osa{sv})", (session, "", {}))
             granted = result.get("devices", 0)
         if granted & DEVICES != DEVICES:
-            raise RuntimeError("La autorización de Wayland debe incluir teclado y puntero.")
+            raise ConsentError("La autorización de Wayland debe incluir teclado y puntero.")
         return session, result.get("restore_token")
 
     def eis(self, interface, session):

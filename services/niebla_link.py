@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -22,6 +23,7 @@ import uuid
 from gi.repository import Gio, GLib, GLibUnix
 
 import niebla_core as core
+from niebla_link_clipboard import safe_text
 import niebla_link_desktop as desktop_share
 import niebla_link_discovery as discovery
 import niebla_link_projects as project_sync
@@ -29,13 +31,13 @@ import niebla_link_settings as settings_sync
 import niebla_link_terminal as terminal
 import niebla_link_transport as net
 import niebla_link_wake as wake
-from niebla_privacy import CREDENTIAL, deny_text
+from niebla_privacy import CREDENTIAL
 
 NAME = "org.niebla.Link"
 LINK_VERSION = "1.2"
 PATH = "/org/niebla/Link"
 PROPERTIES = "org.freedesktop.DBus.Properties"
-CAPABILITIES = {"clipboard", "files", "metrics", "settings", "terminal", "projects", "wake", "input", "audio"}
+CAPABILITIES = {"clipboard", "clipboardSync", "files", "metrics", "settings", "terminal", "projects", "wake", "input", "audio"}
 SENSOR_SERVICE = "org.kde.ksystemstats1"
 SENSOR_PATH = "/org/kde/ksystemstats1"
 SENSORS = {"cpu/all/usage": "cpu", "memory/physical/usedPercent": "ram", "gpu/all/usage": "gpu"}
@@ -76,10 +78,6 @@ def safe_source(path):
         return source
     except (OSError, ValueError):
         raise ValueError("Selecciona un archivo regular sin claves, credenciales ni configuración local.") from None
-
-
-def safe_text(text):
-    return isinstance(text, str) and "\x00" not in text and len(text.encode()) <= net.MAX_TEXT and not deny_text(text)
 
 
 def percentage(value):
@@ -300,6 +298,49 @@ class Link:
         for publish in (False, True):
             Thread(target=self.watch_avahi, args=(publish,), daemon=True).start()
         Thread(target=self.watch_unicast, daemon=True).start()
+        Thread(target=self.watch_broadcast, daemon=True).start()
+
+    def watch_broadcast(self):
+        # Broadcasts use the existing public port over UDP; every connection
+        # still verifies the certificate over TLS, just as with Avahi.
+        packet = discovery.beacon(self.id, socket.gethostname())
+        while not self.closed.is_set():
+            seen = {}
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+                    listener.bind((self.address, self.port))
+                    listener.settimeout(1)
+                    due = 0
+                    while not self.closed.is_set():
+                        now = time.monotonic()
+                        if now >= due:
+                            discovery.broadcast(self.interfaces, self.port, packet)
+                            due = now + discovery.BEACON_INTERVAL
+                        for (peer, marker), stamp in tuple(seen.items()):
+                            if now - stamp > discovery.BEACON_LEASE or not net.on_link(self.interfaces, marker[1]):
+                                self.discovery_event(peer, marker, None)
+                                del seen[peer, marker]
+                        try:
+                            data, (address, _) = listener.recvfrom(256)
+                        except TimeoutError:
+                            continue
+                        if not net.on_link(self.interfaces, address):
+                            continue
+                        result = discovery.parse_beacon(data)
+                        if not result or result[0] == self.id:
+                            continue
+                        peer, name = result
+                        marker = ("broadcast", address)
+                        with self.lock:
+                            self.discovery_event(peer, marker, (address, self.port, name))
+                            if marker in self.discovered.get(peer, {}):
+                                seen[peer, marker] = time.monotonic()
+            except OSError:
+                pass
+            finally:
+                for peer, marker in seen:
+                    self.discovery_event(peer, marker, None)
+            self.closed.wait(5)
 
     def discovery_event(self, peer, interface, endpoint):
         with self.lock:
@@ -503,6 +544,8 @@ class Link:
                 self.terminals.close_peer(peer)
             if action == "revoke" and value in desktop_share.CAPS:
                 self.desktop.revoke(peer, value)
+            if value == "clipboardSync":
+                self.desktop.input.clipboard_permission_changed(peer)
             return
         with self.lock:
             if action == "openTerminal":

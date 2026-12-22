@@ -14,7 +14,7 @@ import niebla_link_transport as net
 
 HEADER = struct.Struct("!BI")
 PING, CONTROL, AUDIO = 0, 1, 2
-MAX_CONTROL = 32768
+MAX_CONTROL = net.MAX_JSON + 512  # an input handover can include up to 64 KiB of escaped clipboard text
 AUDIO_BYTES = 1920  # 480 samples, stereo, signed 16-bit little-endian
 HEARTBEAT = 0.25
 LEASE = 1.5
