@@ -190,10 +190,10 @@ class Link:
         self.public_tls = net.tls(self.pem, server=True)
         self.peers = core.read_json(self.peers_path, {})
         self.permissions = {peer: {None: object()} for peer in self.peers}
-        self.settings = settings_sync.SettingsSync(directory)
+        self.settings = settings_sync.SettingsSync(directory, peers=self.peers)
         self.settings_due = {}
         self.terminals = terminal.Terminals()
-        self.projects = project_sync.Projects(directory)
+        self.projects = project_sync.Projects(directory, peers=self.peers)
         self.wake_info = wake.WakeInfo()
         self.server_tls = self.trust(self.peers)
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="link-client")
@@ -342,11 +342,13 @@ class Link:
                     "event": self.events.get(peer, ""),
                     "settingsCategories": saved.get("settings", {}).get("categories", []) if saved else [],
                     "settingsAuto": saved.get("settings", {}).get("automatic", False) if saved else False,
-                    "settingsConflicts": conflicts.get(peer, {}) if saved else {},
+                    "settingsConflicts": {category: value for category, value in conflicts.get(peer, {}).items()
+                                          if category in saved.get("settings", {}).get("categories", [])} if saved else {},
                     "sharedProjects": [{"name": name, "path": path,
                                         "limits": saved.get("projectLimits", {}).get(name, project_sync.DEFAULT_LIMITS)}
                                        for name, path in saved.get("projects", {}).items()] if saved else [],
-                    "projectConflicts": project_conflicts.get(peer, {}) if saved else {},
+                    "projectConflicts": {name: value for name, value in project_conflicts.get(peer, {}).items()
+                                         if name in saved.get("projects", {})} if saved else {},
                     "canWake": bool(saved.get("wake")) if saved else False,
                 })
             return {"id": self.id, "version": LINK_VERSION, "devices": devices, "discovery": len(self.avahi) == 2, "error": self.error}
@@ -410,7 +412,7 @@ class Link:
             else:
                 alias, root = project_sync.alias_name(value), None
                 new_limits = None
-            with self.lock:
+            with self.projects.lock, self.lock:
                 saved = self.require(peer)
                 mappings = dict(saved.get("projects", {}))
                 limits = dict(saved.get("projectLimits", {}))
@@ -425,10 +427,10 @@ class Link:
                     mappings[alias] = str(root)
                     if new_limits is not None:
                         limits[alias] = new_limits
+                if previous != mappings.get(alias):
+                    self.projects.forget(peer, alias)
                 self.update_peers(self.peers | {peer: saved | {"projects": mappings, "projectLimits": limits}})
                 self.permissions[peer]["projects"] = object()
-            if previous != mappings.get(alias):
-                self.projects.forget(peer, alias)
             return
         if action == "projectLimits":
             data = json.loads(value)
@@ -607,9 +609,10 @@ class Link:
                                 ticket=identity_ticket, deadline=time.monotonic() + TRANSFER_TIMEOUT, response_timeout=60,
                                 response_limit=project_sync.PROJECT_JSON_LIMIT)
 
-        def download(name, expected, target, effective):
+        def download(name, expected, target, effective, previous, resolving):
             authorize()
-            data = {"project": alias, "path": name, "entry": expected, "limits": effective}
+            data = {"project": alias, "path": name, "entry": expected, "limits": effective,
+                    "previous": previous, "resolve": resolving}
             self.request(peer, "POST", "/v1/projects/read", json.dumps(data, ensure_ascii=False).encode(),
                          ticket=identity_ticket, deadline=time.monotonic() + TRANSFER_TIMEOUT,
                          download=(target, expected["size"], authorize), response_timeout=60)
@@ -852,19 +855,37 @@ class Link:
             self.project_root(peer, alias, ticket, root)
 
         if action == "write":
+            preserve = request.headers.get("X-Niebla-Preserve") == "true"
+
+            def authorize_write():
+                authorize()
+                self.projects.guard_conflict(peer, alias, name, previous, item, preserve)
+
             def receive(target):
                 size = request.length(net.MAX_FILE)
                 if size != item["size"]:
                     raise ValueError("Longitud de archivo inválida.")
                 self.copy_file(request.rfile, target, size, peer, "projects", ticket)
 
-            self.projects.install(root, name, previous, item, receive, authorize,
-                                  preserve=request.headers.get("X-Niebla-Preserve") == "true", limits=limits)
+            self.projects.install(root, name, previous, item, receive, authorize_write,
+                                  preserve=preserve, limits=limits)
         elif action == "manifest":
             return project_sync.manifest(root, authorize, limits)
         elif action == "read":
-            project_sync.check_capacity(root, data.get("path"), None, authorize, limits)
-            return self.projects.stage(root, data.get("path"), data.get("entry"), authorize)
+            name = data.get("path")
+            expected = project_sync.validate_entry(data.get("entry"))
+            previous = data.get("previous")
+            if previous is not None:
+                project_sync.validate_entry(previous)
+            if type(data.get("resolve", False)) is not bool:
+                raise ValueError("Resolución de archivo inválida.")
+            def authorize_read():
+                authorize()
+                self.projects.guard_conflict(peer, alias, name, previous, expected, data.get("resolve", False))
+
+            authorize_read()
+            project_sync.check_capacity(root, name, None, authorize_read, limits)
+            return self.projects.stage(root, name, expected, authorize_read)
         elif action == "ack":
             entries = project_sync.validate_manifest({"files": data.get("files")}, limits)
             for name, item in entries.items():
@@ -924,9 +945,15 @@ class Link:
             if not isinstance(data, dict) or data.get("category") not in categories:
                 raise net.Rejected(403, "Categoría no autorizada.")
             category = data["category"]
+            if any(type(data.get(flag, False)) is not bool for flag in ("resolve", "check")):
+                raise ValueError("Confirmación de sincronización inválida.")
+            source = data.get("source")
+            if source is not None and (not isinstance(source, str) or not project_sync.DIGEST.fullmatch(source)):
+                raise ValueError("Huella de configuración inválida.")
             try:
                 self.settings.apply(peer, category, data.get("expected"), data.get("value"),
-                                    lambda: self.settings_authorize(peer, [category], ticket))
+                                    lambda: self.settings_authorize(peer, [category], ticket),
+                                    resolving=data.get("resolve", False), check=data.get("check", False), source=source)
             except (RuntimeError, subprocess.SubprocessError) as error:
                 raise net.Rejected(409, "El equipo no pudo aplicar la configuración.") from error
             return {}

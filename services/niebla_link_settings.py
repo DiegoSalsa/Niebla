@@ -2,10 +2,12 @@
 """Explicitly selected Niebla settings and bidirectional, optimistic synchronization."""
 from hashlib import sha256
 import json
+import re
 import subprocess
 from threading import RLock
 
 import niebla_core as core
+import niebla_link_sync_state as sync_state
 import niebla_link_transport as net
 
 CATEGORIES = ("profiles", "active", "wallpaper", "modules", "weather")
@@ -137,40 +139,79 @@ class DesktopSettings:
 
 
 class SettingsSync:
-    def __init__(self, directory, backend=None):
+    def __init__(self, directory, backend=None, peers=None):
         self.path = directory / "settings-baselines.json"
-        self.baselines = core.read_json(self.path, {})
         self.backend = backend or DesktopSettings()
         self.lock = RLock()
+        baselines, conflicts = sync_state.load(self.path)
+        self.baselines = {}
         self.conflicts = {}
+        for peer in baselines.keys() | conflicts.keys():
+            if not net.DEVICE.fullmatch(peer) or (peers is not None and peer not in peers):
+                continue
+            records = baselines.get(peer, {})
+            if isinstance(records, dict):
+                values = {category: digest for category, digest in records.items()
+                          if category in CATEGORIES and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)}
+                if values:
+                    self.baselines[peer] = values
+            records = conflicts.get(peer, {})
+            if not isinstance(records, dict):
+                continue
+            for category, value in records.items():
+                try:
+                    if category not in CATEGORIES or not isinstance(value, dict) or value.keys() != {"local", "remote"}:
+                        continue
+                    current = {side: validate(category, value[side]) for side in ("local", "remote")}
+                except (ValueError, TypeError):
+                    continue
+                self.conflicts.setdefault(peer, {})[category] = current
+        if baselines != self.baselines or conflicts != self.conflicts:
+            sync_state.save(self.path, self.baselines, self.conflicts)
+
+    def store(self, baselines, conflicts):
+        if baselines != self.baselines or conflicts != self.conflicts:
+            sync_state.save(self.path, baselines, conflicts)
+            self.baselines, self.conflicts = baselines, conflicts
 
     def snapshot(self, categories):
         with self.lock:
             values = {}
             for category in selection(categories):
                 try:
-                    values[category] = self.backend.read(category)
+                    values[category] = validate(category, self.backend.read(category))
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                     continue
             return values
 
     def remember(self, peer, category, value):
         updated = self.baselines | {peer: self.baselines.get(peer, {}) | {category: fingerprint(value)}}
-        core.write_json(self.path, updated)
-        self.baselines = updated
-        self.conflicts.get(peer, {}).pop(category, None)
+        pending = {key: entry for key, entry in self.conflicts.get(peer, {}).items() if key != category}
+        self.store(updated, sync_state.replace(self.conflicts, peer, pending))
 
-    def apply(self, peer, category, expected, value, authorize):
+    def record_conflict(self, peer, category, values):
+        pending = self.conflicts.get(peer, {}) | {category: values}
+        self.store(self.baselines, self.conflicts | {peer: pending})
+
+    def apply(self, peer, category, expected, value, authorize, resolving=False, check=False, source=None):
         value = validate(category, value)
         with self.lock:
             authorize()
-            current = self.backend.read(category)
+            current = validate(category, self.backend.read(category))
             if fingerprint(current) != expected:
                 raise net.Rejected(409, "La configuración cambió durante la sincronización.")
+            if category in self.conflicts.get(peer, {}) and not resolving and (current != value or source != expected):
+                if current != value:
+                    self.record_conflict(peer, category, {"local": current, "remote": value})
+                raise net.Rejected(409, "La categoría tiene un conflicto pendiente de resolución.")
+            if check:
+                if current != value:
+                    raise net.Rejected(409, "La comprobación no coincide con el valor vigente.")
+                return
             if current != value:
                 try:
                     self.backend.write(category, value)
-                    if self.backend.read(category) != value:
+                    if validate(category, self.backend.read(category)) != value:
                         raise ValueError("El equipo no pudo aplicar la configuración completa.")
                     authorize()
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
@@ -188,47 +229,61 @@ class SettingsSync:
         changed = 0
         for category in categories:
             authorize()
-            if category not in remote:
+            if category not in remote or (resolution is not None and category != resolution["category"]):
                 continue
             other = validate(category, remote[category])
             with self.lock:
-                here = self.backend.read(category)
+                here = validate(category, self.backend.read(category))
                 local_hash, remote_hash = fingerprint(here), fingerprint(other)
                 base = self.baselines.get(peer, {}).get(category)
                 action = decision(local_hash, remote_hash, base)
                 previous = self.conflicts.get(peer, {}).get(category)
-                if resolution is not None:
-                    if category != resolution["category"]:
-                        continue
-                    if previous != {"local": here, "remote": other} or previous != {
-                            "local": resolution["local"], "remote": resolution["remote"]}:
+                if here != other:
+                    if resolution is not None:
+                        if previous != {"local": here, "remote": other} or previous != {
+                                "local": resolution["local"], "remote": resolution["remote"]}:
+                            action = "conflict"
+                        else:
+                            action = "push" if resolution["choice"] == "local" else "pull"
+                    elif previous is not None:
+                        # A pending difference remains a conflict even when one
+                        # side returns to the last synchronized value.
                         action = "conflict"
-                    else:
-                        action = "push" if resolution["choice"] == "local" else "pull"
+                authorize()
                 if action == "conflict":
-                    self.conflicts.setdefault(peer, {})[category] = {"local": here, "remote": other}
+                    self.record_conflict(peer, category, {"local": here, "remote": other})
                     continue
-            if action == "same" and base == local_hash:
-                continue
+                if action == "same" and base == local_hash and previous is None:
+                    continue
             value = here if action in ("push", "same") else other
-            request("POST", "/v1/settings", {"category": category, "expected": remote_hash, "value": value})
-            if action == "pull":
-                self.apply(peer, category, local_hash, value, authorize)
-            else:
+            data = {"category": category, "expected": remote_hash, "value": value, "resolve": resolution is not None,
+                    "source": local_hash}
+            try:
+                if action == "pull":
+                    # Verify the source before applying and acknowledge it only
+                    # after the local change succeeds.
+                    request("POST", "/v1/settings", data | {"check": True})
+                    self.apply(peer, category, local_hash, value, authorize, resolving=resolution is not None)
+                    request("POST", "/v1/settings", data | {"source": remote_hash})
+                else:
+                    request("POST", "/v1/settings", data)
+                    with self.lock:
+                        authorize()
+                        self.remember(peer, category, value)
+            except net.Rejected as error:
+                if error.code != 409:
+                    raise
                 with self.lock:
                     authorize()
-                    self.remember(peer, category, value)
+                    latest = validate(category, self.backend.read(category))
+                    self.record_conflict(peer, category, {"local": latest, "remote": other})
+                continue
             changed += action != "same"
         return changed
 
     def forget(self, peer):
         with self.lock:
-            self.conflicts.pop(peer, None)
-            if peer in self.baselines:
-                updated = dict(self.baselines)
-                del updated[peer]
-                core.write_json(self.path, updated)
-                self.baselines = updated
+            self.store(sync_state.replace(self.baselines, peer, {}), sync_state.replace(self.conflicts, peer, {}))
 
     def view(self):
         with self.lock:

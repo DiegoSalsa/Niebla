@@ -16,7 +16,8 @@ from time import monotonic
 import uuid
 
 import niebla_core as core
-from niebla_link_settings import decision, fingerprint
+from niebla_link_settings import decision
+import niebla_link_sync_state as sync_state
 import niebla_link_transport as net
 from niebla_privacy import CREDENTIAL
 
@@ -269,6 +270,35 @@ def validate_manifest(value, limits=DEFAULT_LIMITS):
     return files
 
 
+def stored_projects(records, peers, pending=False):
+    result = {}
+    for peer, mappings in records.items():
+        if (not net.DEVICE.fullmatch(peer) or not isinstance(mappings, dict)
+                or (peers is not None and peer not in peers)):
+            continue
+        for alias, files in mappings.items():
+            try:
+                alias_name(alias)
+            except ValueError:
+                continue
+            if not isinstance(files, dict) or (peers is not None and alias not in peers[peer].get("projects", {})):
+                continue
+            for name, value in files.items():
+                try:
+                    relative_path(name)
+                    if pending:
+                        if not isinstance(value, dict) or value.keys() != {"local", "remote"}:
+                            continue
+                        value = {side: validate_entry(value[side]) if value[side] is not None else None
+                                 for side in ("local", "remote")}
+                    else:
+                        value = validate_entry(value)
+                except (ValueError, TypeError):
+                    continue
+                result.setdefault(peer, {}).setdefault(alias, {})[name] = value
+    return result
+
+
 def check_capacity(root, name, new, authorize, limits):
     """Check real working-tree usage before accepting direct file operations."""
     limits = validate_limits(limits)
@@ -313,14 +343,26 @@ def check_capacity(root, name, new, authorize, limits):
 
 
 class Projects:
-    def __init__(self, directory):
+    def __init__(self, directory, peers=None):
         self.directory = directory
         self.path = directory / "project-baselines.json"
-        self.baselines = core.read_json(self.path, {})
-        self.conflicts = {}
         self.lock = RLock()
         self.write_lock = RLock()
         self.slots = BoundedSemaphore(3)
+        baselines, conflicts = sync_state.load(self.path)
+        self.baselines = stored_projects(baselines, peers)
+        self.conflicts = stored_projects(conflicts, peers, pending=True)
+        if baselines != self.baselines or conflicts != self.conflicts:
+            sync_state.save(self.path, self.baselines, self.conflicts)
+
+    def store(self, baselines, conflicts):
+        if baselines != self.baselines or conflicts != self.conflicts:
+            sync_state.save(self.path, baselines, conflicts)
+            self.baselines, self.conflicts = baselines, conflicts
+
+    def replace_project(self, records, peer, alias, files):
+        mappings = sync_state.replace(records.get(peer, {}), alias, files)
+        return sync_state.replace(records, peer, mappings)
 
     @contextmanager
     def transfer(self):
@@ -424,12 +466,23 @@ class Projects:
         with self.lock:
             authorize()
             current = self.baselines.get(peer, {}).get(alias, {})
-            updated = self.baselines | {peer: self.baselines.get(peer, {}) | {alias: current | values}}
-            core.write_json(self.path, updated)
-            self.baselines = updated
-            conflicts = self.conflicts.get(peer, {}).get(alias, {})
-            for name in values:
-                conflicts.pop(name, None)
+            updated = self.replace_project(self.baselines, peer, alias, current | values)
+            pending = {name: item for name, item in self.conflicts.get(peer, {}).get(alias, {}).items() if name not in values}
+            self.store(updated, self.replace_project(self.conflicts, peer, alias, pending))
+
+    def record_conflicts(self, peer, alias, values, missing, authorize):
+        with self.lock:
+            authorize()
+            current = {name: item for name, item in self.baselines.get(peer, {}).get(alias, {}).items() if name not in missing}
+            pending = {name: item for name, item in self.conflicts.get(peer, {}).get(alias, {}).items() if name not in missing}
+            self.store(self.replace_project(self.baselines, peer, alias, current),
+                       self.replace_project(self.conflicts, peer, alias, pending | values))
+
+    def guard_conflict(self, peer, alias, name, previous, new, resolving):
+        relative_path(name)
+        with self.lock:
+            if previous != new and not resolving and name in self.conflicts.get(peer, {}).get(alias, {}):
+                raise net.Rejected(409, "El archivo tiene un conflicto pendiente de resolución.")
 
     def view(self):
         with self.lock:
@@ -439,13 +492,10 @@ class Projects:
     def forget(self, peer, alias=None):
         with self.lock:
             if alias is None:
-                self.conflicts.pop(peer, None)
-                updated = {key: value for key, value in self.baselines.items() if key != peer}
+                self.store(sync_state.replace(self.baselines, peer, {}), sync_state.replace(self.conflicts, peer, {}))
             else:
-                self.conflicts.get(peer, {}).pop(alias, None)
-                updated = self.baselines | {peer: {key: value for key, value in self.baselines.get(peer, {}).items() if key != alias}}
-            core.write_json(self.path, updated)
-            self.baselines = updated
+                self.store(self.replace_project(self.baselines, peer, alias, {}),
+                           self.replace_project(self.conflicts, peer, alias, {}))
 
     def synchronize(self, peer, alias, root, request, download, upload, authorize, resolution=None, limits=DEFAULT_LIMITS):
         limits = validate_limits(limits)
@@ -459,29 +509,33 @@ class Projects:
         with self.lock:
             base = self.baselines.get(peer, {}).get(alias, {}).copy()
             old_conflicts = self.conflicts.get(peer, {}).get(alias, {}).copy()
-        common, conflicts, transfers = {}, {}, []
+        common, conflicts, missing, transfers = {}, {}, set(), []
         projected_here, projected_there = dict(here), dict(there)
         updated = 0
-        for name in sorted(here.keys() | there.keys() | base.keys()):
+        for name in sorted(here.keys() | there.keys() | base.keys() | old_conflicts.keys()):
             if resolution and name != resolution["path"]:
                 continue
             authorize()
             left, right, baseline = here.get(name), there.get(name), base.get(name)
             if left is None and right is None:
+                missing.add(name)
                 continue
             action = decision(left, right, baseline)
-            if baseline is not None and (left is None or right is None):
-                action = "conflict"  # Never propagate a deletion.
-            if resolution:
-                current = {"local": left, "remote": right}
-                if current != old_conflicts.get(name) or current != {"local": resolution["local"], "remote": resolution["remote"]}:
+            if left != right:
+                if (baseline is not None and (left is None or right is None)) or name in old_conflicts:
                     action = "conflict"
-                elif resolution["choice"] == "local" and left is not None:
-                    action = "push"
-                elif resolution["choice"] == "remote" and right is not None:
-                    action = "pull"
+                if resolution:
+                    current = {"local": left, "remote": right}
+                    if current != old_conflicts.get(name) or current != {"local": resolution["local"], "remote": resolution["remote"]}:
+                        action = "conflict"
+                    elif resolution["choice"] == "local" and left is not None:
+                        action = "push"
+                    elif resolution["choice"] == "remote" and right is not None:
+                        action = "pull"
+                    else:
+                        action = "conflict"  # Never propagate a deletion.
             if action == "same":
-                if baseline != left:
+                if baseline != left or name in old_conflicts:
                     common[name] = left
             elif action == "push":
                 projected_there[name] = left
@@ -491,6 +545,9 @@ class Projects:
                 transfers.append((name, action, left, right))
             else:
                 conflicts[name] = {"local": left, "remote": right}
+        # Save detected differences before any network transfer, even if the
+        # planned synchronization subsequently fails or exceeds its limits.
+        self.record_conflicts(peer, alias, conflicts, missing, authorize)
         # The union of two individually valid inventories can exceed the quota.
         # Reject the plan before sending anything and apply reductions first.
         check_inventory(projected_here, limits)
@@ -510,23 +567,22 @@ class Projects:
                     common[name] = left
                     updated += 1
                 elif action == "pull":
-                    self.install(root, name, left, right, lambda target: download(name, right, target, limits), authorize,
+                    def authorize_write():
+                        authorize()
+                        self.guard_conflict(peer, alias, name, left, right, bool(resolution))
+
+                    self.install(root, name, left, right, lambda target: download(name, right, target, limits, left, bool(resolution)), authorize_write,
                                  preserve=bool(resolution), limits=limits)
                     common[name] = right
                     updated += 1
             except net.Rejected as error:
                 if error.code != 409:
                     raise
-                conflicts[name] = {"local": left, "remote": right}
+                self.record_conflicts(peer, alias, {name: {"local": left, "remote": right}}, set(), authorize)
         if common:
             request("/v1/projects/ack", {"project": alias, "files": common, "limits": limits})
             self.remember(peer, alias, common, authorize)
         with self.lock:
             authorize()
-            current = self.conflicts.setdefault(peer, {}).setdefault(alias, {})
-            if resolution:
-                current.pop(resolution["path"], None)
-            else:
-                current.clear()
-            current.update(conflicts)
+            current = self.conflicts.get(peer, {}).get(alias, {})
         return updated, len(current), local["excluded"] + (remote.get("excluded", 0) if type(remote.get("excluded")) is int else 0)

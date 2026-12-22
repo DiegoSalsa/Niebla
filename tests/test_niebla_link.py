@@ -83,6 +83,11 @@ class LinkTest(unittest.TestCase):
         self.a.discovery_event(self.b.id, "lan", (self.b.address, self.port, "B"))
         self.b.discovery_event(self.a.id, "lan", (self.a.address, self.port, "A"))
 
+    def restart_a(self):
+        self.a.stop()
+        self.a = self.start("a", "127.0.0.2")
+        self.advertise()
+
     def pair(self):
         self.a.pair(self.b.id, self.b.id)
         self.b.pair(self.a.id, self.a.id)
@@ -275,6 +280,67 @@ class LinkTest(unittest.TestCase):
         self.b.local("revoke", self.a.id, "settings")
         with self.assertRaises(net.Rejected):
             sync()
+
+    def test_settings_conflict_persists_and_revalidates_after_restart(self):
+        class Desktop:
+            def __init__(self, profile):
+                self.profile = profile
+
+            def read(self, category):
+                return self.profile
+
+            def write(self, category, value):
+                self.profile = settings_sync.validate(category, value)
+
+        self.pair()
+        self.a.settings.backend = Desktop("cotidiano")
+        self.b.settings.backend = Desktop("cotidiano")
+        for local, remote in ((self.a, self.b), (self.b, self.a)):
+            local.local("allow", remote.id, "settings")
+            local.local("settingsOptions", remote.id, json.dumps({"categories": ["active"], "automatic": True}))
+
+        def sync(local=None, remote=None, resolution=None):
+            local = local or self.a
+            remote = remote or self.b
+            return local.exchange_settings(remote.id, json.dumps(resolution or ["active"]), resolution is not None,
+                                           local.ticket(remote.id, None))
+
+        sync()
+        # Upgrade the old plain baseline format without losing its history.
+        baseline = self.a.settings.baselines
+        link.core.write_json(self.a.settings.path, baseline)
+        self.restart_a()
+        self.assertEqual(self.a.settings.baselines, baseline)
+        self.a.settings.backend = Desktop("desarrollo")
+        self.b.settings.backend.profile = "ahorro"
+        sync()
+        stale = self.a.settings.view()[self.b.id]["active"].copy()
+        self.assertEqual(self.a.settings.path.stat().st_mode & 0o777, 0o600)
+        self.restart_a()
+        self.a.settings.backend = Desktop("desarrollo")
+        self.assertEqual(self.a.state()["devices"][0]["settingsConflicts"]["active"], stale)
+        # Returning to the old baseline must not silently resolve a conflict,
+        # even when the other device initiates the ordinary synchronization.
+        self.b.settings.backend.profile = "cotidiano"
+        sync(self.b, self.a)
+        self.assertEqual(self.b.settings.backend.profile, "cotidiano")
+        sync(resolution={"category": "active", "choice": "local", **stale})
+        self.assertEqual(self.b.settings.backend.profile, "cotidiano")
+        sync()
+        fresh = self.a.settings.view()[self.b.id]["active"]
+        self.assertEqual(fresh, {"local": "desarrollo", "remote": "cotidiano"})
+        sync(resolution={"category": "active", "choice": "remote", **fresh})
+        self.assertEqual(self.a.settings.backend.profile, "cotidiano")
+        self.restart_a()
+        self.assertFalse(self.a.state()["devices"][0]["settingsConflicts"])
+        self.assertEqual(self.a.settings.baselines[self.b.id]["active"], settings_sync.fingerprint("cotidiano"))
+        self.a.settings.backend = Desktop("desarrollo")
+        self.b.settings.backend.profile = "ahorro"
+        sync()
+        self.assertTrue(self.a.settings.view()[self.b.id])
+        self.a.local("forget", self.b.id, "")
+        self.restart_a()
+        self.assertNotIn(self.b.id, self.a.settings.view())
 
     def test_interactive_terminal_and_immediate_revocation(self):
         self.pair()
@@ -511,6 +577,82 @@ class LinkTest(unittest.TestCase):
                 "X-Niebla-Limits": json.dumps(offered)})
         self.assertEqual(rejected.exception.code, 409)
         self.assertFalse((root / "new-dir").exists())
+
+    def test_project_conflicts_persist_and_never_resolve_a_stale_choice(self):
+        self.pair()
+        a, b = self.root / "persist-a", self.root / "persist-b"
+        for directory in (a, b):
+            directory.mkdir()
+            (directory / "work.txt").write_text("base")
+            (directory / "missing.txt").write_text("keep")
+        with patch.object(link.core, "DATA", self.root / "persist-registry"):
+            for local, remote, directory in ((self.a, self.b, a), (self.b, self.a, b)):
+                local.local("allow", remote.id, "projects")
+                local.local("shareProject", remote.id, json.dumps({"project": "persist", "path": str(directory)}))
+
+        def sync(local=None, remote=None, resolution=None):
+            local = local or self.a
+            remote = remote or self.b
+            return local.exchange_project(remote.id, "resolveProject" if resolution else "syncProject",
+                                          json.dumps(resolution) if resolution else "persist", local.ticket(remote.id, None))
+
+        sync()
+        baseline = self.a.projects.baselines
+        link.core.write_json(self.a.projects.path, baseline)
+        self.restart_a()
+        self.assertEqual(self.a.projects.baselines, baseline)
+        (a / "work.txt").write_text("local")
+        (b / "work.txt").write_text("remote")
+        (a / "missing.txt").unlink()
+        sync()
+        stale = self.a.projects.view()[self.b.id]["persist"]
+        self.assertEqual(set(stale), {"work.txt", "missing.txt"})
+        self.assertEqual(self.a.projects.path.stat().st_mode & 0o777, 0o600)
+        self.restart_a()
+        self.assertEqual(self.a.state()["devices"][0]["projectConflicts"]["persist"], stale)
+        (b / "work.txt").write_text("base")
+        sync(self.b, self.a)
+        self.assertEqual((b / "work.txt").read_text(), "base")
+        sync(resolution={"project": "persist", "path": "work.txt", "choice": "local", **stale["work.txt"]})
+        self.assertEqual((b / "work.txt").read_text(), "base")
+        sync()
+        fresh = self.a.projects.view()[self.b.id]["persist"]
+        sync(resolution={"project": "persist", "path": "missing.txt", "choice": "local", **fresh["missing.txt"]})
+        self.assertFalse((a / "missing.txt").exists())
+        self.assertEqual((b / "missing.txt").read_text(), "keep")
+        sync(resolution={"project": "persist", "path": "missing.txt", "choice": "remote", **fresh["missing.txt"]})
+        self.assertEqual((a / "missing.txt").read_text(), "keep")
+        sync(resolution={"project": "persist", "path": "work.txt", "choice": "local", **fresh["work.txt"]})
+        self.assertEqual((b / "work.txt").read_text(), "local")
+        self.assertTrue(any(path.read_text() == "base" for path in (self.b.directory / "project-conflicts").iterdir()))
+        self.restart_a()
+        self.assertFalse(self.a.state()["devices"][0]["projectConflicts"])
+        (a / "work.txt").write_text("nuevo local")
+        (b / "work.txt").write_text("nuevo remoto")
+        sync()
+        self.assertTrue(self.a.projects.view()[self.b.id]["persist"])
+        self.a.local("unshareProject", self.b.id, "persist")
+        self.restart_a()
+        self.assertFalse(self.a.state()["devices"][0]["projectConflicts"])
+
+    def test_detected_project_conflicts_survive_a_later_failed_transfer(self):
+        root, other, state = self.root / "failed-local", self.root / "failed-remote", self.root / "failed-state"
+        for path in (root, other, state):
+            path.mkdir()
+        (root / "different.txt").write_text("local")
+        (other / "different.txt").write_text("remote")
+        (root / "new.txt").write_text("new")
+        store = projects.Projects(state)
+        remote = projects.manifest(other, lambda: None)
+
+        def upload(*_args):
+            raise OSError("Simulated disconnect")
+
+        with self.assertRaises(OSError):
+            store.synchronize(self.b.id, "failed", root, lambda *_args: remote, lambda *_args: None,
+                              upload, lambda: None)
+        reopened = projects.Projects(state)
+        self.assertIn("different.txt", reopened.view()[self.b.id]["failed"])
 
     def test_wake_info_is_authorized_and_persists_for_offline_peer(self):
         self.pair()
