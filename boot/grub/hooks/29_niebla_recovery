@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+cat <<'GRUB'
+submenu 'Recuperación' --class niebla-recovery --hotkey=r --id niebla-recovery {
+    set timeout=-1
+    set default=0
+    set theme=$prefix/themes/niebla/recovery/theme.txt
+GRUB
+# Reutiliza la misma detección BLS y opciones de kernel que Fedora sin volver a
+# escribir el entorno. Continúan dentro las entradas UEFI y las personalizadas.
+GRUB_GRUBENV_UPDATE=no /etc/grub.d/10_linux

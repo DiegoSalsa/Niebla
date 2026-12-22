@@ -2,7 +2,7 @@
 
 [English README](../README.md) · [Español](../README.es.md) · [Manual installation](install.md)
 
-Screenshots are from the Niebla reference setup. The music example uses a demo track entry and artwork from Niebla. Login and Plymouth images show theme previews.
+Screenshots are from the Niebla reference setup. The music example uses a demo track entry and artwork from Niebla. Login and Plymouth images show theme previews. Niebla Boot was captured in virtual UEFI with GRUB.
 
 ## 60-second demo
 
@@ -67,5 +67,7 @@ The widget observes MPRIS and hides when playback stops. Music accounts and play
 | Plymouth theme preview | Plasma Login Manager preview | Lock screen |
 | --- | --- | --- |
 | ![Plymouth theme with the Niebla mark on a dark background](media/gallery/plymouth.webp) | ![Login theme preview at dusk](media/gallery/login.webp) | ![Lock screen themed with the night wallpaper](media/gallery/lock.webp) |
+
+![Niebla Boot selector with Fedora and Windows](media/gallery/boot.webp)
 
 Follow the [Fedora boot and recovery guide](arranque.md) to prepare the optional boot themes.

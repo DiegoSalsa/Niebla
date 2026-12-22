@@ -133,7 +133,7 @@ Las copias se guardan en el estado privado de la cuenta. La restauración archiv
 
 Para revertir Firefox, cierra Firefox normalmente y ejecuta `./firefox/profile.py uninstall`. Se retira el CSS y se restauran las preferencias concretas que instaló el tema. Puedes gestionar uBlock Origin desde Firefox.
 
-Plymouth y Plasma Login Manager se preparan de forma separada. Consulta [arranque y recuperación](docs/arranque.md). El instalador de usuario no aplica cambios privilegiados.
+Niebla Boot integra un selector de Fedora y Windows 11 con inicio automático de Fedora en 10 segundos. GRUB, Plymouth y Plasma Login Manager se preparan de forma separada. Consulta [arranque y recuperación](docs/arranque.md). El instalador de usuario no aplica cambios privilegiados.
 
 ## Pruebas y medición
 
