@@ -27,9 +27,9 @@ ColumnLayout {
 
     function call(member, args, done) {
         DBus.SessionBus.asyncCall({service: service, path: path, iface: service, member: member,
-                                   signature: member === "Act" ? "sss" : "s", arguments: args},
-            function (reply) { if (done) done(reply); },
-            function (error) { link.notice = error.message || qsTr("No se pudo contactar a Niebla Link."); });
+                                   signature: member === "Act" ? "(sss)" : "(s)", arguments: args},
+            function (reply) { if (done) done(reply.value); },
+            function (reply) { link.notice = reply.error.message || qsTr("No se pudo contactar a Niebla Link."); });
     }
 
     function act(action, device, value) {
