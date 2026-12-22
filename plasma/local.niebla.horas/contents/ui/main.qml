@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import "solar.js" as Solar
 import org.kde.plasma.plasmoid
-import org.kde.plasma.plasma5support as PlasmaSupport
 import org.kde.plasma.workspace.dbus as DBus
 import org.kde.taskmanager as TaskManager
 import org.kde.kwindowsystem
@@ -10,7 +9,6 @@ import org.kde.kwindowsystem
 WallpaperItem {
     id: wallpaper
 
-    readonly property bool onBattery: power.data["AC Adapter"]?.["Plugged in"] === false
     property bool receivedShowDesktopEvent: false
     readonly property bool showingDesktop: receivedShowDesktopEvent ? KWindowSystem.showingDesktop
         : (desktopState.properties.showingDesktop ?? KWindowSystem.showingDesktop)
@@ -19,7 +17,7 @@ WallpaperItem {
     readonly property var weather: weatherData.item?.forecast ?? ({})
     readonly property string sceneMode: configuration.AtmosphereMode
     readonly property bool heavyRain: sceneMode === "rain" || (sceneMode === "auto" && (weather.rain ?? 0) > 0.60)
-    readonly property bool running: !(configuration.PauseOnBattery && onBattery)
+    readonly property bool running: !battery.paused
         && !(configuration.PauseWhenCovered && !lockMode && coveringWindows > 0 && !showingDesktop)
     property int frame: 0
     property date localTime: new Date()
@@ -59,10 +57,9 @@ WallpaperItem {
         coveringWindows = count;
     }
 
-    PlasmaSupport.DataSource {
-        id: power
-        engine: "powermanagement"
-        connectedSources: ["AC Adapter"]
+    BatteryStatus {
+        id: battery
+        pauseOnBattery: wallpaper.configuration.PauseOnBattery
     }
     DBus.Properties {
         id: desktopState
