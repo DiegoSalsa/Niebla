@@ -69,7 +69,7 @@ PlasmoidItem {
                         Text {
                             Layout.fillWidth: true; elide: Text.ElideRight; textFormat: Text.PlainText; color: "#d5c2e5"; font.pixelSize: 11
                             text: [row.modelData.branch, row.modelData.ports.length ? qsTr("Puertos %1").arg(row.modelData.ports.join(", "))
-                                : row.modelData.running ? qsTr("Tarea en curso") : qsTr("Sin servicios de Niebla")].filter(Boolean).join(" · ")
+                                : row.modelData.running ? qsTr("Tarea en curso") : qsTr("Listo para trabajar")].filter(Boolean).join(" · ")
                         }
                     }
                     Item { Layout.preferredWidth: 7 }

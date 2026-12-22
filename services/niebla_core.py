@@ -7,6 +7,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from niebla_features import project_paths as discover_projects
+
 HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
 DATA = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share"))
@@ -96,17 +98,7 @@ def registered_project_root():
 
 
 def project_paths():
-    registration = read_json(DATA / "niebla/proyectos.json", [])
-    project_root = registered_project_root()
-    roots = [HOME / "Proyectos", HOME / "Projects", HOME / "src", project_root]
-    found = {Path(p).expanduser() for p in registration if isinstance(p, str)}
-    if project_root.is_dir():
-        found.add(project_root)
-    for root in roots:
-        if root.is_dir():
-            found.update(child for child in root.iterdir() if child.is_dir() and
-                         any((child / marker).exists() for marker in (".git", "package.json", "pyproject.toml", "Cargo.toml", "compose.yaml")))
-    return sorted({p.resolve() for p in found if p.is_dir()}, key=lambda p: (p.name.casefold(), str(p)))[:40]
+    return discover_projects(HOME, NIEBLA, DATA / "niebla")[:40]
 
 
 def control_system(name, value):

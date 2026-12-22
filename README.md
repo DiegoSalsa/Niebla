@@ -30,7 +30,7 @@ cd Niebla
 | --- | --- |
 | **Hours and Weather** | Set a local solar schedule, preview weather effects, and see the forecast in the panel. |
 | **Control Center** | Adjust audio, brightness, connectivity, power and focus modes. Read CPU, RAM, GPU and CPU temperature from KSystemStats when sensors are available. |
-| **Activity Island and music** | See timers, downloads and build status beside the clock. Control your MPRIS player from the upper-right album-art widget, with a live spectrum when CAVA is installed. [Swiftify and Soloist setup](docs/install.md#music-and-spotify-connect) |
+| **Activity Island and music** | See active Codex turns, project commands, downloads and timers beside the clock. Control MPRIS playback from the top panel or the album-art widget, with a live spectrum when CAVA is installed. [Swiftify and Soloist setup](docs/install.md#music-and-spotify-connect) |
 | **Spotlight, Projects and Clipboard** | Search with KRunner, launch project workspaces, follow local processes and ports, and save selected clipboard entries. |
 | **Niebla Link 1.2** | Pair Linux computers on the same local network, share clipboard text and files, view hardware metrics, synchronize Niebla settings, use a remote terminal in Konsole, continue projects, and wake compatible devices. Share the keyboard, pointer and audio across paired devices with per-device permissions. [Setup guide in Spanish](docs/niebla-link.md) |
 | **Window management** | Use the floating dock, optional tiling, and a touchpad gesture for Show Desktop. |

@@ -77,14 +77,26 @@ def process_start(pid):
         return ""
 
 
-def listening_ports(pid):
-    if not pid:
-        return []
+def listening_sockets():
     try:
         result = subprocess.run(["ss", "-H", "-ltnp"], capture_output=True, text=True, timeout=1)
     except (OSError, subprocess.SubprocessError):
+        return {}
+    sockets = {}
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) < 5:
+            continue
+        port = fields[3].rsplit(":", 1)[-1]
+        if port.isdecimal():
+            for pid in re.findall(r"\bpid=(\d+)\b", line):
+                sockets.setdefault(int(pid), set()).add(int(port))
+    return sockets
+
+
+def listening_ports(pid, sockets):
+    if not pid:
         return []
-    owned = re.compile(r"\bpid=(\d+)\b")
     descendants = {int(pid)}
     pending = [int(pid)]
     while pending and len(descendants) < 100:
@@ -97,12 +109,7 @@ def listening_ports(pid):
             if entry.isdecimal() and int(entry) not in descendants:
                 descendants.add(int(entry))
                 pending.append(int(entry))
-    return sorted({
-        int(line.split()[3].rsplit(":", 1)[1])
-        for line in result.stdout.splitlines()
-        if len(line.split()) >= 5 and line.split()[3].rsplit(":", 1)[-1].isdigit()
-        and any(int(match) in descendants for match in owned.findall(line))
-    })[:6]
+    return sorted({port for child in descendants for port in sockets.get(child, ())})[:6]
 
 
 def git_branch(path):
@@ -114,21 +121,45 @@ def git_branch(path):
     return result.stdout.strip()[:88] if result.returncode == 0 else ""
 
 
+def project_paths(home=None, config=None, data=None):
+    home = HOME if home is None else home
+    config = CONFIG if config is None else config
+    data = DATA if data is None else data
+    known = read(data / "proyectos.json", [])
+    registration = read(config / "local.json", {})
+    configured = set()
+    if isinstance(registration, dict):
+        roots = registration.get("project_roots", [])
+        if isinstance(roots, list):
+            configured.update(Path(root).expanduser() for root in roots if isinstance(root, str) and root)
+        root = registration.get("project_root")
+        if isinstance(root, str) and root:
+            configured.add(Path(root).expanduser())
+    paths = {Path(value).expanduser() for value in known if isinstance(value, str) and value} if isinstance(known, list) else set()
+    markers = (".git", "package.json", "pyproject.toml", "Cargo.toml", "compose.yaml",
+               "compose.yml", "docker-compose.yaml", "docker-compose.yml")
+    for folder in configured | {home / "Proyectos", home / "Projects", home / "src"}:
+        if not folder.is_dir():
+            continue
+        try:
+            children = {child for child in folder.iterdir() if child.is_dir()
+                        and any((child / marker).exists() for marker in markers)}
+        except OSError:
+            continue
+        if any((folder / marker).exists() for marker in markers):
+            paths.add(folder)
+        elif folder in configured and not children:
+            paths.add(folder)
+        paths.update(children)
+    return sorted({path.resolve() for path in paths if path.is_dir()}, key=lambda path: (path.name.casefold(), str(path)))
+
+
+def project_for_path(path, paths):
+    return next((parent for parent in (path, *path.parents) if parent in paths), None)
+
+
 def projects():
-    known = read(DATA / "proyectos.json", [])
-    registration = read(CONFIG / "local.json", {})
-    registered = registration.get("project_root") if isinstance(registration, dict) else None
-    paths = {Path(value).expanduser() for value in known if isinstance(value, str)} if isinstance(known, list) else set()
-    for root in filter(None, (registered, HOME / "Proyectos", HOME / "Projects", HOME / "src")):
-        folder = Path(root).expanduser()
-        if folder.is_dir():
-            if root == registered:
-                paths.add(folder)
-            try:
-                paths.update(child for child in folder.iterdir() if child.is_dir()
-                             and any((child / name).exists() for name in (".git", "package.json", "pyproject.toml", "Cargo.toml", "compose.yaml")))
-            except OSError:
-                continue
+    paths = set(project_paths())
     active = {}
     try:
         recent = sorted((STATE / "sesiones").glob("*.json"), reverse=True)[:60]
@@ -140,14 +171,25 @@ def projects():
         if not isinstance(path, str) or not Path(path).is_dir():
             continue
         if not row.get("fin") and row.get("identidad") and row["identidad"] == process_start(row.get("pid", 0)):
-            root = Path(path).resolve()
+            location = Path(path).resolve()
+            root = project_for_path(location, paths) or location
             paths.add(root)
-            active.setdefault(str(root), []).append(row)
+            active.setdefault(root, []).append(row)
+    sockets = listening_sockets() if paths else {}
+    external_ports = {}
+    for pid, ports in sockets.items():
+        try:
+            location = Path(f"/proc/{pid}/cwd").readlink()
+        except OSError:
+            continue
+        root = project_for_path(location, paths)
+        if root is not None:
+            external_ports.setdefault(root, set()).update(ports)
     entries = []
-    paths = {path.resolve() for path in paths if path.is_dir()}
-    for path in sorted(paths, key=lambda item: (str(item) not in active, item.name.casefold()))[:12]:
-        running = active.get(str(path), [])
-        ports = sorted({port for row in running for port in listening_ports(row.get("pid"))})
+    for path in sorted(paths, key=lambda item: (item not in active and item not in external_ports, item.name.casefold(), str(item)))[:12]:
+        running = active.get(path, [])
+        ports = set(external_ports.get(path, ()))
+        ports.update(port for row in running for port in listening_ports(row.get("pid"), sockets))
         entries.append({"name": path.name, "path": str(path), "branch": git_branch(path),
-                        "running": len(running), "ports": ports, "task": str(running[0].get("tarea", "")) if running else ""})
+                        "running": len(running), "ports": sorted(ports), "task": str(running[0].get("tarea", "")) if running else ""})
     return {"entries": entries}
