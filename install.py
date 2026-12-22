@@ -39,7 +39,8 @@ APPS = {
 }
 BIN_NAMES = [*{definition[2] for definition in APPS.values()}, "niebla-run", "niebla-modulos"]
 CONFS = ["plasma-org.kde.plasma.desktop-appletsrc", "kdeglobals", "kwinrc", "kwinrulesrc", "plasmarc",
-         "kglobalshortcutsrc", "krunnerrc", "klipperrc", "plasmanotifyrc", "kscreenlockerrc", "plasmashellrc"]
+         "kglobalshortcutsrc", "krunnerrc", "klipperrc", "plasmanotifyrc", "kscreenlockerrc", "plasmashellrc",
+         "dolphinrc"]
 SUITE_SERVICES = {
     "org.niebla.Spotlight": DEST / "services/spotlight.py",
     "org.niebla.Sistema": core.HOME / ".local/libexec/niebla-sistema.py",
@@ -312,6 +313,9 @@ if (desktop && !desktop.widgets().some(w=>w.type==="local.niebla.media")) {
 
 def configure_file_appearance():
     core.command("plasma-apply-colorscheme", "NieblaCiruela", check=False)
+    if core.read("dolphinrc", "UiSettings", "ColorScheme") == "NieblaArchivos":
+        core.write("dolphinrc", "UiSettings", "ColorScheme")
+
     icon_switch = Path("/usr/libexec/plasma-changeicons")
     if core.read("kdeglobals", "Icons", "Theme") == "NieblaCrepusculo":
         # plasma-changeicons omite la recarga si ya está seleccionado el tema.

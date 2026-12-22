@@ -90,7 +90,18 @@ function desktops() { return [desk]; }
         self.assertEqual((music["id"], music["x"], music["y"]), (9, 600, 300))
 
 
-class WindowDecorationTest(unittest.TestCase):
+class DesktopAppearanceTest(unittest.TestCase):
+    def test_releases_legacy_dolphin_color_override(self):
+        for scheme in ("NieblaArchivos", "BreezeDark", ""):
+            with self.subTest(scheme=scheme), patch.object(install.core, "command"), \
+                    patch.object(install.core, "read", side_effect=[scheme, "NieblaCrepusculo"]), \
+                    patch.object(install.core, "write") as write:
+                install.configure_file_appearance()
+                if scheme == "NieblaArchivos":
+                    write.assert_called_once_with("dolphinrc", "UiSettings", "ColorScheme")
+                else:
+                    write.assert_not_called()
+
     def test_migrates_legacy_niebla_chatgpt_rules(self):
         legacy = {"Description": "Controles de Niebla en Codex", "wmclassmatch": "1",
                   "wmclass": "Chatgpt", "decorationpolicy": "server"}
