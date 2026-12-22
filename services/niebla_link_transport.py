@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """LAN discovery stays in Avahi. OpenSSL authenticates the HTTPS connections."""
 from base64 import b32encode
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from hashlib import sha256
 import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -15,6 +15,7 @@ import ssl
 import subprocess
 import tempfile
 from threading import BoundedSemaphore, Timer
+from time import monotonic
 
 PORT = 42771
 SERVICE = "_niebla-link._tcp"
@@ -69,26 +70,66 @@ def tls(path=None, *, server=False, certificates=None):
     return context
 
 
-def public_certificate(address, port, expected):
-    with socket.create_connection((address, port), TIMEOUT) as connection:
-        with tls().wrap_socket(connection, server_hostname=None) as secured:
-            certificate = secured.getpeercert(binary_form=True)
-            if device_id(certificate) != expected:
-                raise ValueError("La identidad anunciada no coincide con el certificado.")
-            return ssl.DER_cert_to_PEM_cert(certificate)
+class DeadlineExpired(ValueError):
+    def __init__(self):
+        super().__init__("La solicitud agotó el tiempo disponible.")
+
+
+def time_remaining(deadline):
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise DeadlineExpired()
+    return remaining
+
+
+def shutdown(connection):
+    with suppress(OSError):
+        # Wake the pending I/O without changing the TLS state from this thread.
+        socket.socket.shutdown(connection, socket.SHUT_RDWR)
 
 
 @contextmanager
-def peer_connection(address, port, path, certificate, expected):
-    context = tls(path, certificates=[certificate])
-    connection = http.client.HTTPSConnection(address, port, timeout=TIMEOUT, context=context)
+def client_socket(address, port, context, deadline, *, server_hostname=None):
     try:
-        connection.connect()
-        if device_id(connection.sock.getpeercert(binary_form=True)) != expected:
+        with socket.create_connection((address, port), min(TIMEOUT, time_remaining(deadline))) as connection:
+            with context.wrap_socket(connection, server_hostname=server_hostname, do_handshake_on_connect=False) as secured:
+                # Keep the TLS socket even if HTTP hands it off to the response stream.
+                timer = Timer(time_remaining(deadline), shutdown, args=(secured,))
+                timer.daemon = True
+                timer.start()
+                try:
+                    secured.settimeout(min(TIMEOUT, time_remaining(deadline)))
+                    secured.do_handshake()
+                    yield secured
+                    time_remaining(deadline)
+                finally:
+                    timer.cancel()
+                    timer.join()
+    except (OSError, http.client.HTTPException):
+        time_remaining(deadline)
+        raise
+
+
+def public_certificate(address, port, expected, deadline):
+    with client_socket(address, port, tls(), deadline) as secured:
+        certificate = secured.getpeercert(binary_form=True)
+        if device_id(certificate) != expected:
+            raise ValueError("La identidad anunciada no coincide con el certificado.")
+        return ssl.DER_cert_to_PEM_cert(certificate)
+
+
+@contextmanager
+def peer_connection(address, port, path, certificate, expected, deadline):
+    context = tls(path, certificates=[certificate])
+    with client_socket(address, port, context, deadline, server_hostname=address) as secured:
+        if device_id(secured.getpeercert(binary_form=True)) != expected:
             raise ValueError("Cambió el certificado del equipo.")
-        yield connection
-    finally:
-        connection.close()
+        connection = http.client.HTTPSConnection(address, port, timeout=TIMEOUT, context=context)
+        connection.sock = secured
+        try:
+            yield connection
+        finally:
+            connection.close()
 
 
 def lan_interfaces():
@@ -190,10 +231,7 @@ class Request(BaseHTTPRequestHandler):
             self.header_deadline.cancel()
 
     def abort(self):
-        try:
-            self.connection.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
+        shutdown(self.connection)
 
     def do_GET(self):
         self.dispatch("GET")

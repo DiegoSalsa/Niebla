@@ -5,7 +5,10 @@ from pathlib import Path
 import socket
 import sys
 import tempfile
+from threading import Event
+from time import monotonic
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
 
@@ -84,6 +87,52 @@ class LinkTest(unittest.TestCase):
             receiver.local("revoke", sender.id, "clipboard")
             receiver.local("allow", sender.id, "clipboard")
             self.assertEqual(receiver.take_text(sender.id), "")
+
+    def test_outgoing_deadline_releases_worker_while_response_is_pending(self):
+        self.pair()
+        self.b.local("allow", self.a.id, "clipboard")
+        response_started = Event()
+        resume_response = Event()
+        worker_finished = Event()
+        job = ("sendText", self.b.id)
+        original_respond = net.Request.respond
+        original_request = self.a.request
+        original_work = self.a.work
+
+        def delay_body(request, code, value):
+            if request.path != "/v1/clipboard":
+                return original_respond(request, code, value)
+            end_headers = request.end_headers
+
+            def pause_after_headers():
+                end_headers()
+                response_started.set()
+                resume_response.wait(5)
+
+            with patch.object(request, "end_headers", side_effect=pause_after_headers):
+                return original_respond(request, code, value)
+
+        def track_work(*args):
+            try:
+                original_work(*args)
+            finally:
+                worker_finished.set()
+
+        def short_deadline(*args, **kwargs):
+            return original_request(*args, **(kwargs | {"deadline": monotonic() + 1}))
+
+        with (patch.object(net.Request, "respond", delay_body),
+              patch.object(self.a, "request", short_deadline),
+              patch.object(self.a, "work", track_work)):
+            try:
+                self.a.local(*job, "Texto de prueba para Niebla Link.")
+                self.assertTrue(response_started.wait(2))
+                self.assertTrue(worker_finished.wait(3), "El trabajador siguió esperando el cuerpo HTTP")
+                self.assertNotIn(job, self.a.jobs)
+                self.assertEqual(self.a.events[self.b.id], "La solicitud agotó el tiempo disponible.")
+            finally:
+                resume_response.set()
+        self.assertEqual(self.a.request(self.b.id, "GET", "/v1/status"), {})
 
     def test_files_are_complete_and_never_overwrite(self):
         self.pair()

@@ -34,6 +34,7 @@ SENSORS = {"cpu/all/usage": "cpu", "memory/physical/usedPercent": "ram", "gpu/al
 GPU_SENSOR = re.compile(r"gpu/(?!all/)[^/]+/usage")
 MAX_INBOX = 2 * 1024 ** 3
 CHUNK = 128 * 1024
+TRANSFER_TIMEOUT = 300
 XML = f"""
 <node><interface name="{NAME}">
 <property name="State" type="s" access="read"/>
@@ -301,13 +302,14 @@ class Link:
         return tokens.get(None), tokens.get(cap)
 
     def pair(self, peer, code):
+        deadline = time.monotonic() + net.TIMEOUT
         if code.replace("-", "").replace(" ", "").upper() != peer:
             raise ValueError("El código no coincide con el que anuncia el equipo seleccionado.")
         with self.lock:
             endpoints = self.endpoints(peer)
         for address, port, host in endpoints:
             try:
-                cert = net.public_certificate(address, port, peer)
+                cert = net.public_certificate(address, port, peer, deadline)
                 # Validate that the PEM can be installed before persisting it.
                 with self.lock:
                     if peer not in self.peers and not self.closed.is_set():
@@ -318,6 +320,7 @@ class Link:
                 return
             except OSError:
                 continue
+        net.time_remaining(deadline)
         raise ValueError("El equipo no responde para emparejarse.")
 
     def local(self, action, peer, value):
@@ -361,13 +364,14 @@ class Link:
                 self.pair(peer, value)
                 message = "Identidad verificada. Confirma el código también en el otro equipo."
             elif action == "monitor":
+                deadline = time.monotonic() + net.TIMEOUT
                 try:
-                    result = self.request(peer, "GET", "/v1/metrics", ticket=ticket)
+                    result = self.request(peer, "GET", "/v1/metrics", ticket=ticket, deadline=deadline)
                     readings = numeric_readings(result)
                 except net.Rejected as error:
                     if error.code != 403:
                         raise
-                    self.request(peer, "GET", "/v1/status", ticket=ticket)
+                    self.request(peer, "GET", "/v1/status", ticket=ticket, deadline=deadline)
                     readings = {}
                 with self.lock:
                     if peer in self.peers:
@@ -377,9 +381,10 @@ class Link:
             elif action == "sendText":
                 if not safe_text(value):
                     raise ValueError("Texto excluido por el filtro de privacidad o el límite de tamaño.")
-                self.request(peer, "GET", "/v1/clipboard", ticket=ticket)
+                deadline = time.monotonic() + net.TIMEOUT
+                self.request(peer, "GET", "/v1/clipboard", ticket=ticket, deadline=deadline)
                 self.request(peer, "POST", "/v1/clipboard", json.dumps(value, ensure_ascii=False).encode(),
-                             ticket=ticket)
+                             ticket=ticket, deadline=deadline)
                 message = "Texto entregado."
             else:
                 self.send_file(peer, value, ticket)
@@ -399,7 +404,9 @@ class Link:
             if peer in self.peers or action == "pair":
                 self.events[peer] = message
 
-    def request(self, peer, method, path, body=None, headers=None, ticket=None):
+    def request(self, peer, method, path, body=None, headers=None, ticket=None, *, deadline=None):
+        if deadline is None:
+            deadline = time.monotonic() + net.TIMEOUT
         with self.lock:
             saved = self.require(peer, ticket=ticket)
             endpoints = self.endpoints(peer)
@@ -409,17 +416,19 @@ class Link:
             for address, port, _ in endpoints:
                 try:
                     connection = stack.enter_context(net.peer_connection(address, port + 1, self.pem,
-                                                                         saved["certificate"], peer))
+                                                                         saved["certificate"], peer, deadline))
                     break
                 except OSError:
                     continue
             else:
+                net.time_remaining(deadline)
                 raise ValueError("El otro equipo no responde o todavía no confirmó el emparejamiento.")
             with self.lock:
                 self.require(peer, ticket=ticket)
             connection.request(method, path, body=body, headers=headers or {})
-            response = connection.getresponse()
-            raw = response.read(net.MAX_JSON + 1)
+            with connection.getresponse() as response:
+                raw = response.read(net.MAX_JSON + 1)
+            net.time_remaining(deadline)
             if len(raw) > net.MAX_JSON:
                 raise ValueError("Respuesta demasiado grande.")
             value = json.loads(raw)
@@ -447,22 +456,21 @@ class Link:
             with tempfile.TemporaryFile(dir=self.directory) as staged:
                 self.copy_file(file, staged, info.st_size, peer, ticket=ticket)
                 staged.seek(0)
-                self.request(peer, "POST", "/v1/file", body=self.outgoing(staged, peer, ticket), headers={
+                deadline = time.monotonic() + TRANSFER_TIMEOUT
+                self.request(peer, "POST", "/v1/file", body=self.outgoing(staged, peer, ticket, deadline), headers={
                     "Content-Length": str(info.st_size), "X-Niebla-Filename": quote(source.name, safe=""),
-                }, ticket=ticket)
+                }, ticket=ticket, deadline=deadline)
 
-    def outgoing(self, file, peer, ticket):
-        deadline = time.monotonic() + 300
+    def outgoing(self, file, peer, ticket, deadline):
         while chunk := file.read(CHUNK):
             with self.lock:
                 self.require(peer, ticket=ticket)
-            if time.monotonic() > deadline:
-                raise ValueError("La transferencia agotó el tiempo disponible.")
+            net.time_remaining(deadline)
             yield chunk
 
     def copy_file(self, source, target, remaining, peer, cap=None, ticket=None):
         tail = ""
-        deadline = time.monotonic() + 300
+        deadline = time.monotonic() + TRANSFER_TIMEOUT
         while remaining:
             with self.lock:
                 self.require(peer, cap, ticket)
