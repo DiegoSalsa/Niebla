@@ -19,6 +19,13 @@ ColumnLayout {
     property string selectedId
     property bool enabledByUser: settings.linkEnabled()
     property string notice
+    readonly property var settingCategories: [
+        {key: "profiles", name: qsTr("Perfiles de Niebla")},
+        {key: "active", name: qsTr("Perfil activo")},
+        {key: "wallpaper", name: qsTr("Fondo y animaciones")},
+        {key: "modules", name: qsTr("Módulos del escritorio")},
+        {key: "weather", name: qsTr("Ciudad y clima")}
+    ]
 
     function decode(value) {
         try { return JSON.parse(value || "{}"); }
@@ -35,6 +42,10 @@ ColumnLayout {
     function act(action, device, value) {
         notice = "";
         call("Act", [action, device, value ?? ""]);
+    }
+
+    function settingsOptions(categories, automatic) {
+        act("settingsOptions", selectedId, JSON.stringify({categories: categories, automatic: automatic}));
     }
 
     function connectionText(device) {
@@ -184,7 +195,8 @@ ColumnLayout {
                 model: [
                     { key: "clipboard", name: qsTr("Enviar texto a mi portapapeles") },
                     { key: "files", name: qsTr("Enviarme archivos") },
-                    { key: "metrics", name: qsTr("Consultar mi CPU, RAM y GPU") }
+                    { key: "metrics", name: qsTr("Consultar mi CPU, RAM y GPU") },
+                    { key: "settings", name: qsTr("Sincronizar mis ajustes de Niebla") }
                 ]
                 SettingRow {
                     required property var modelData
@@ -228,6 +240,54 @@ ColumnLayout {
                     link.settings.linkCopyText(text);
                 })
             }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: link.selected?.paired === true && (link.selected?.allowed || []).includes("settings")
+                C.Label { text: qsTr("Sincronización de Niebla"); font.weight: Font.DemiBold }
+                Repeater {
+                    model: link.settingCategories
+                    SettingRow {
+                        required property var modelData
+                        title: modelData.name
+                        toggle: true
+                        value: (link.selected?.settingsCategories || []).includes(modelData.key)
+                        onSwitched: allowed => {
+                            let categories = (link.selected?.settingsCategories || []).filter(key => key !== modelData.key);
+                            if (allowed) categories.push(modelData.key);
+                            link.settingsOptions(categories, link.selected?.settingsAuto || false);
+                        }
+                    }
+                }
+                SettingRow {
+                    title: qsTr("Sincronización automática")
+                    detail: qsTr("Solo las categorías seleccionadas en ambos equipos")
+                    toggle: true
+                    value: link.selected?.settingsAuto || false
+                    onSwitched: enabled => link.settingsOptions(link.selected?.settingsCategories || [], enabled)
+                }
+                C.Button {
+                    text: qsTr("Sincronizar ahora")
+                    enabled: link.selected?.status === "online" && !link.selected.busy
+                             && (link.selected?.settingsCategories || []).length > 0
+                    onClicked: link.act("syncSettings", link.selectedId, JSON.stringify(link.selected.settingsCategories))
+                }
+                Repeater {
+                    model: Object.keys(link.selected?.settingsConflicts || {})
+                    SettingRow {
+                        required property string modelData
+                        title: link.settingCategories.find(category => category.key === modelData)?.name || modelData
+                        detail: qsTr("Ambos equipos tienen valores diferentes")
+                        action: qsTr("Resolver")
+                        onActivated: {
+                            settingConflict.peer = link.selectedId;
+                            settingConflict.category = modelData;
+                            settingConflict.values = link.selected.settingsConflicts[modelData];
+                            settingConflict.open();
+                        }
+                    }
+                }
+            }
             C.Label {
                 Layout.fillWidth: true
                 visible: !!text
@@ -265,6 +325,48 @@ ColumnLayout {
                     name: qsTr("GPU"); symbol: "video-display-symbolic"; tint: "#a9dbce"
                     value: link.reading("gpu")
                 }
+            }
+        }
+    }
+
+    C.Dialog {
+        id: settingConflict
+        property string peer
+        property string category
+        property var values: ({})
+        parent: C.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(560, parent.width - 36)
+        modal: true
+        title: qsTr("Resolver ajustes diferentes")
+        ColumnLayout {
+            anchors.fill: parent
+            C.Label { text: qsTr("Este equipo"); font.weight: Font.DemiBold }
+            C.ScrollView {
+                Layout.fillWidth: true; Layout.preferredHeight: 110
+                C.TextArea { readOnly: true; wrapMode: Text.Wrap; text: JSON.stringify(settingConflict.values.local, null, 2) || "" }
+            }
+            C.Label { text: qsTr("Otro equipo"); font.weight: Font.DemiBold }
+            C.ScrollView {
+                Layout.fillWidth: true; Layout.preferredHeight: 110
+                C.TextArea { readOnly: true; wrapMode: Text.Wrap; text: JSON.stringify(settingConflict.values.remote, null, 2) || "" }
+            }
+            RowLayout {
+                C.Button {
+                    text: qsTr("Conservar este equipo")
+                    onClicked: {
+                        link.act("resolveSettings", settingConflict.peer, JSON.stringify({category: settingConflict.category, choice: "local"}));
+                        settingConflict.close();
+                    }
+                }
+                C.Button {
+                    text: qsTr("Usar el otro equipo")
+                    onClicked: {
+                        link.act("resolveSettings", settingConflict.peer, JSON.stringify({category: settingConflict.category, choice: "remote"}));
+                        settingConflict.close();
+                    }
+                }
+                C.Button { text: qsTr("Cancelar"); onClicked: settingConflict.close() }
             }
         }
     }

@@ -22,13 +22,14 @@ from gi.repository import Gio, GLib, GLibUnix
 
 import niebla_core as core
 import niebla_link_discovery as discovery
+import niebla_link_settings as settings_sync
 import niebla_link_transport as net
 from niebla_privacy import CREDENTIAL, deny_text
 
 NAME = "org.niebla.Link"
 PATH = "/org/niebla/Link"
 PROPERTIES = "org.freedesktop.DBus.Properties"
-CAPABILITIES = {"clipboard", "files", "metrics"}
+CAPABILITIES = {"clipboard", "files", "metrics", "settings"}
 SENSOR_SERVICE = "org.kde.ksystemstats1"
 SENSOR_PATH = "/org/kde/ksystemstats1"
 SENSORS = {"cpu/all/usage": "cpu", "memory/physical/usedPercent": "ram", "gpu/all/usage": "gpu"}
@@ -182,6 +183,8 @@ class Link:
         self.public_tls = net.tls(self.pem, server=True)
         self.peers = core.read_json(self.peers_path, {})
         self.permissions = {peer: {None: object()} for peer in self.peers}
+        self.settings = settings_sync.SettingsSync(directory)
+        self.settings_due = {}
         self.server_tls = self.trust(self.peers)
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="link-client")
         self.jobs = set()
@@ -299,6 +302,7 @@ class Link:
                                   if net.on_link(self.interfaces, entry[0])))
 
     def state(self):
+        conflicts = self.settings.view()
         with self.lock:
             now = time.monotonic()
             devices = []
@@ -316,8 +320,11 @@ class Link:
                     "status": status if endpoints and now - stamp < 14 else "",
                     "metrics": readings if endpoints and now - sampled < 14 else {},
                     "hasText": peer in self.texts,
-                    "busy": any((action, peer) in self.jobs for action in ("pair", "sendText", "sendFile")),
+                    "busy": any((action, peer) in self.jobs for action in ("pair", "sendText", "sendFile", "syncSettings", "resolveSettings")),
                     "event": self.events.get(peer, ""),
+                    "settingsCategories": saved.get("settings", {}).get("categories", []) if saved else [],
+                    "settingsAuto": saved.get("settings", {}).get("automatic", False) if saved else False,
+                    "settingsConflicts": conflicts.get(peer, {}) if saved else {},
                 })
             return {"id": self.id, "devices": devices, "discovery": len(self.avahi) == 2, "error": self.error}
 
@@ -357,13 +364,27 @@ class Link:
     def local(self, action, peer, value):
         if not net.DEVICE.fullmatch(peer) or peer == self.id:
             raise ValueError("Equipo inválido.")
-        with self.lock:
-            if action == "forget":
+        if action == "forget":
+            with self.lock:
                 self.require(peer)
                 self.update_peers({key: info for key, info in self.peers.items() if key != peer})
-                self.permissions.pop(peer)
+                self.permissions.pop(peer, None)
+                self.settings_due.pop(peer, None)
                 for cache in (self.texts, self.metrics, self.connected, self.events):
                     cache.pop(peer, None)
+            self.settings.forget(peer)
+            return
+        with self.lock:
+            if action == "settingsOptions":
+                saved = self.require(peer)
+                options = json.loads(value)
+                if not isinstance(options, dict) or type(options.get("automatic")) is not bool:
+                    raise ValueError("Opciones de sincronización inválidas.")
+                options = {"categories": settings_sync.selection(options.get("categories")),
+                           "automatic": options["automatic"]}
+                self.update_peers(self.peers | {peer: saved | {"settings": options}})
+                self.permissions[peer]["settings"] = object()
+                self.settings_due.pop(peer, None)
                 return
             if action in ("allow", "revoke"):
                 if value not in CAPABILITIES:
@@ -377,17 +398,65 @@ class Link:
                     if value == "clipboard":
                         self.texts.pop(peer, None)
                 return
-            if action not in {"pair", "monitor", "sendText", "sendFile"}:
+            if action not in {"pair", "monitor", "sendText", "sendFile", "syncSettings", "resolveSettings"}:
                 raise ValueError("Operación inválida.")
             if action != "pair":
                 self.require(peer)
             job = (action, peer)
             if job in self.jobs and action == "monitor":
                 return
+            if action in ("syncSettings", "resolveSettings") and any(
+                    (name, peer) in self.jobs for name in ("syncSettings", "resolveSettings")):
+                raise ValueError("Ya hay una sincronización de ajustes en curso.")
             if job in self.jobs or len(self.jobs) >= (2 if action == "monitor" else 6):
                 raise ValueError("Hay otras operaciones en curso.")
             self.jobs.add(job)
             self.pool.submit(self.work, action, peer, value, self.ticket(peer, None))
+
+    def settings_authorize(self, peer, categories, ticket=None):
+        with self.lock:
+            saved = self.require(peer, "settings", ticket)
+            if not set(categories) <= set(saved.get("settings", {}).get("categories", [])):
+                raise net.Rejected(403, "La categoría no está autorizada para este equipo.")
+
+    def exchange_settings(self, peer, value, resolve, identity_ticket):
+        with self.lock:
+            self.require(peer, ticket=identity_ticket)
+            ticket = self.ticket(peer, "settings")
+        if resolve:
+            spec = json.loads(value)
+            if (not isinstance(spec, dict) or spec.get("choice") not in ("local", "remote")
+                    or spec.get("category") not in settings_sync.CATEGORIES):
+                raise ValueError("Resolución inválida.")
+            categories = [spec["category"]]
+        else:
+            spec = None
+            categories = settings_sync.selection(json.loads(value))
+
+        def authorize():
+            self.settings_authorize(peer, categories, ticket)
+
+        def request(method, path, data=None):
+            authorize()
+            return self.request(peer, method, path, json.dumps(data).encode() if data is not None else None,
+                                ticket=identity_ticket)
+
+        changed = self.settings.synchronize(peer, categories, request, authorize, spec)
+        return f"Sincronización de Niebla completada. Categorías actualizadas: {changed}."
+
+    def auto_settings(self, now):
+        with self.lock:
+            for peer, saved in self.peers.items():
+                options = saved.get("settings", {})
+                if ("settings" not in saved["allowed"] or not options.get("automatic") or not options.get("categories")
+                        or now < self.settings_due.get(peer, 0) or not self.endpoints(peer)):
+                    continue
+                job = ("syncSettings", peer)
+                if job in self.jobs or ("resolveSettings", peer) in self.jobs or len(self.jobs) >= 6:
+                    continue
+                self.settings_due[peer] = now + 30
+                self.jobs.add(job)
+                self.pool.submit(self.work, "syncSettings", peer, json.dumps(options["categories"]), self.ticket(peer, None))
 
     def work(self, action, peer, value, ticket):
         try:
@@ -417,10 +486,12 @@ class Link:
                 self.request(peer, "POST", "/v1/clipboard", json.dumps(value, ensure_ascii=False).encode(),
                              ticket=ticket, deadline=deadline)
                 message = "Texto entregado."
+            elif action in ("syncSettings", "resolveSettings"):
+                message = self.exchange_settings(peer, value, action == "resolveSettings", ticket)
             else:
                 self.send_file(peer, value, ticket)
                 message = "Archivo entregado."
-        except (OSError, ValueError, http.client.HTTPException) as error:
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, http.client.HTTPException) as error:
             if action == "monitor":
                 with self.lock:
                     self.metrics.pop(peer, None)
@@ -555,7 +626,8 @@ class Link:
         actions = {("GET", "/v1/status"): None, ("GET", "/v1/metrics"): "metrics",
                    ("GET", "/v1/clipboard"): "clipboard", ("POST", "/v1/clipboard"): "clipboard",
                    ("GET", "/v1/file"): "files",
-                   ("POST", "/v1/file"): "files"}
+                   ("POST", "/v1/file"): "files", ("GET", "/v1/settings"): "settings",
+                   ("POST", "/v1/settings"): "settings"}
         try:
             cap = actions[(method, request.path)]
         except KeyError:
@@ -565,6 +637,23 @@ class Link:
             ticket = self.ticket(peer, cap)
             if cap == "metrics":
                 return self.sensor_read()
+            if cap == "settings":
+                categories = self.peers[peer].get("settings", {}).get("categories", [])
+        if cap == "settings":
+            if method == "GET":
+                values = self.settings.snapshot(categories)
+                self.settings_authorize(peer, categories, ticket)
+                return {"values": values}
+            data = request.json_body()
+            if not isinstance(data, dict) or data.get("category") not in categories:
+                raise net.Rejected(403, "Categoría no autorizada.")
+            category = data["category"]
+            try:
+                self.settings.apply(peer, category, data.get("expected"), data.get("value"),
+                                    lambda: self.settings_authorize(peer, [category], ticket))
+            except (RuntimeError, subprocess.SubprocessError) as error:
+                raise net.Rejected(409, "El equipo no pudo aplicar la configuración.") from error
+            return {}
         if cap == "clipboard" and method == "POST":
             text = request.json_body()
             if not safe_text(text):
@@ -618,6 +707,7 @@ class Session:
             now = time.monotonic()
             self.link.texts = {peer: entry for peer, entry in self.link.texts.items() if entry[1] > now}
         self.sensors.tick()
+        self.link.auto_settings(now)
         state = self.encode()
         if state != self.previous:
             self.previous = state

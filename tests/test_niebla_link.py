@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
 
 import niebla_link as link
 import niebla_link_discovery as discovery
+import niebla_link_settings as settings_sync
 import niebla_link_transport as net
 
 
@@ -185,6 +186,45 @@ class LinkTest(unittest.TestCase):
         self.advertise()
         self.assertEqual(self.b.id, previous_id)
         self.assertEqual(self.a.request(self.b.id, "GET", "/v1/metrics")["ram"], 25.5)
+
+    def test_settings_sync_conflicts_resolution_and_revocation(self):
+        class Desktop:
+            def __init__(self, profile):
+                self.profile = profile
+
+            def read(self, category):
+                return self.profile
+
+            def write(self, category, value):
+                self.profile = settings_sync.validate(category, value)
+
+        self.pair()
+        self.a.settings.backend = Desktop("cotidiano")
+        self.b.settings.backend = Desktop("desarrollo")
+        for local, remote in ((self.a, self.b), (self.b, self.a)):
+            local.local("allow", remote.id, "settings")
+            local.local("settingsOptions", remote.id, json.dumps({"categories": ["active"], "automatic": True}))
+        with self.assertRaises(net.Rejected):
+            self.a.request(self.b.id, "POST", "/v1/settings", json.dumps({"category": "weather"}).encode())
+
+        def sync(action="syncSettings", value='["active"]'):
+            return self.a.exchange_settings(self.b.id, value, action == "resolveSettings", self.a.ticket(self.b.id, None))
+
+        sync()
+        self.assertEqual(self.a.settings.backend.profile, "cotidiano")
+        self.assertEqual(self.b.settings.backend.profile, "desarrollo")
+        self.assertIn("active", self.a.settings.view()[self.b.id])
+        sync("resolveSettings", '{"category":"active","choice":"local"}')
+        self.assertEqual(self.b.settings.backend.profile, "cotidiano")
+        self.b.settings.backend.profile = "ahorro"
+        sync()
+        self.assertEqual(self.a.settings.backend.profile, "ahorro")
+        self.a.settings.backend.profile = "desarrollo"
+        sync()
+        self.assertEqual(self.b.settings.backend.profile, "desarrollo")
+        self.b.local("revoke", self.a.id, "settings")
+        with self.assertRaises(net.Rejected):
+            sync()
 
 
 if __name__ == "__main__":
