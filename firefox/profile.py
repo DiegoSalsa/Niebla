@@ -17,6 +17,7 @@ HOME = Path.home()
 MARK = "NIEBLA FIREFOX"
 PREFS = {
     "toolkit.legacyUserProfileCustomizations.stylesheets": "true",
+    "browser.tabs.inTitlebar": "1",
     "browser.newtabpage.activity-stream.feeds.section.topstories": "false",
     "browser.newtabpage.activity-stream.feeds.section.highlights": "false",
     "browser.newtabpage.activity-stream.showSponsored": "false",
@@ -101,15 +102,18 @@ def register(path, statement, syntax):
 PREF_LINE = re.compile(r'^user_pref\("(' + "|".join(map(re.escape, PREFS)) + r')",\s*(.+)\);\s*$')
 
 
-def preference_lines(path):
+def preference_lines(path, managed_only=False):
     if not path.is_file():
         return {}
+    content = path.read_text(encoding="utf-8")
+    if managed_only:
+        match = re.search(rf"// BEGIN {MARK}\n(.*?)// END {MARK}", content, re.S)
+        content = match[1] if match else ""
     result = {}
-    with path.open(encoding="utf-8") as file:
-        for line in file:
-            match = PREF_LINE.match(line)
-            if match:
-                result[match[1]] = line.rstrip()
+    for line in content.splitlines():
+        match = PREF_LINE.match(line)
+        if match:
+            result[match[1]] = line.rstrip()
     return result
 
 
@@ -118,7 +122,7 @@ def restore_preferences(path, original):
         return
     content = path.read_text(encoding="utf-8")
     lines = [line for line in content.splitlines() if not PREF_LINE.match(line)]
-    lines.extend(original.values())
+    lines.extend(value for value in original.values() if value is not None)
     atomic_text(path, "\n".join(lines) + "\n")
 
 
@@ -137,8 +141,16 @@ def main():
     identity = sha256(str(profile).encode()).hexdigest()[:20]
     origin = backup.parent / (identity + ".json")
     prefs = profile / "prefs.js"
-    if args.action == "install" and not origin.is_file():
-        atomic_text(origin, json.dumps(preference_lines(prefs), indent=2) + "\n")
+    if args.action == "install":
+        # Los respaldos antiguos solo guardaban las preferencias que existían.
+        # Marca las ausentes al migrar para distinguirlas de las nuevas claves.
+        original = json.loads(origin.read_text(encoding="utf-8")) if origin.is_file() else {}
+        prior_managed = preference_lines(profile / "user.js", managed_only=True)
+        current = preference_lines(prefs)
+        for key in PREFS:
+            if key not in original:
+                original[key] = None if key in prior_managed else current.get(key)
+        atomic_text(origin, json.dumps(original, indent=2) + "\n")
     for file in targets:
         source = profile / file
         if source.is_file():

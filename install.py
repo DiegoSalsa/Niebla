@@ -23,7 +23,8 @@ BACKUPS = core.STATE / "backups"
 ORIGINAL = core.STATE / "baseline"
 PACKAGE = ("install.py", "services", "ui", "firefox", "plasma", "kwin", "boot", "desktop", "tools", "VERSION")
 LIBEXEC_ASSETS = ("niebla-sistema.py", "niebla-media.py", "niebla-proyectos.py", "niebla_features.py")
-DESKTOP_ASSETS = {"NieblaArchivos.colors": "color-schemes", "NieblaCrepusculo.colorscheme": "konsole",
+DESKTOP_ASSETS = {"NieblaCiruela.colors": "color-schemes", "NieblaCrepusculo": "icons",
+                  "NieblaCrepusculo.colorscheme": "konsole",
                   "NieblaCrepusculo.profile": "konsole",
                   "local.niebla.spectrum.desktop": "applications"}
 APPS = {
@@ -35,7 +36,7 @@ APPS = {
     "niebla-proyectos": ("Proyectos · Niebla", "folder-development", "niebla-projects", "Development;"),
 }
 BIN_NAMES = [*{definition[2] for definition in APPS.values()}, "niebla-run", "niebla-modulos"]
-CONFS = ["plasma-org.kde.plasma.desktop-appletsrc", "kdeglobals", "kwinrc", "plasmarc",
+CONFS = ["plasma-org.kde.plasma.desktop-appletsrc", "kdeglobals", "kwinrc", "kwinrulesrc", "plasmarc",
          "kglobalshortcutsrc", "krunnerrc", "klipperrc", "plasmanotifyrc", "kscreenlockerrc", "plasmashellrc"]
 SUITE_SERVICES = {
     "org.niebla.Spotlight": DEST / "services/spotlight.py",
@@ -75,6 +76,9 @@ def managed():
     files.append(core.DATA / "krunner/dbusplugins/org.kde.niebla-spotlight.desktop")
     files.extend(DEST / name for name in PACKAGE)
     files.extend(core.DATA / folder / name for name, folder in DESKTOP_ASSETS.items())
+    # Permite restaurar snapshots creados antes del cambio de nombre de la paleta.
+    files.append(core.DATA / "color-schemes/NieblaArchivos.colors")
+    files.extend(core.CONFIG / "gtk-4.0" / name for name in ("gtk.css", "niebla-window-controls.css"))
     return list(dict.fromkeys(files))
 
 
@@ -287,6 +291,48 @@ if (desktop && !desktop.widgets().some(w=>w.type==="local.niebla.media")) {
 ''', timeout=25)
 
 
+
+def configure_file_appearance():
+    core.command("plasma-apply-colorscheme", "NieblaCiruela", check=False)
+    icon_switch = Path("/usr/libexec/plasma-changeicons")
+    if icon_switch.is_file():
+        core.command(icon_switch, "NieblaCrepusculo")
+    else:
+        core.write("kdeglobals", "Icons", "Theme", "NieblaCrepusculo")
+
+
+def configure_gtk_window_controls():
+    # Breeze sincroniza los botones de KWin con GTK 3. GTK 4 dibuja sus controles.
+    directory = core.CONFIG / "gtk-4.0"
+    stylesheet = directory / "gtk.css"
+    statement = '@import "niebla-window-controls.css";'
+    copy(ROOT / "desktop/gtk4-window-controls.css", directory / "niebla-window-controls.css")
+    current = stylesheet.read_text() if stylesheet.exists() else ""
+    if statement not in current.splitlines():
+        if stylesheet.is_symlink():
+            stylesheet = stylesheet.resolve(strict=True)
+        mode = stat.S_IMODE(stylesheet.stat().st_mode) if stylesheet.exists() else 0o644
+        text(stylesheet, statement + "\n" + current, mode)
+
+
+def configure_window_decoration():
+    group = "org.kde.kdecoration2"
+    for key, value in {
+        "library": "org.kde.kwin.aurorae.v2",
+        "theme": "__aurorae__svg__Niebla",
+        "ButtonsOnLeft": "XIA",
+        "ButtonsOnRight": "",
+    }.items():
+        core.write("kwinrc", group, key, value)
+
+    # Migra solo la regla anterior de Niebla. Electron ya dibuja sus controles.
+    rules = core.CONFIG / "kwinrulesrc"
+    group = "niebla-chatgpt-decoration"
+    if (rules.is_file() and core.read(rules, group, "wmclass").casefold() == "chatgpt"
+            and core.read(rules, group, "decorationpolicy") == "server"):
+        core.write(rules, group, "decorationpolicy", "client-preference")
+
+
 def install(args, snapshot=None):
     private_directory(core.STATE)
     if not ORIGINAL.exists():
@@ -338,10 +384,10 @@ def install(args, snapshot=None):
         configure_layout(args.empty_desktop)
     if args.apply_appearance:
         core.write("plasmarc", "Theme", "name", "niebla-crepusculo")
-        core.write("kwinrc", "org.kde.kdecoration2", "library", "org.kde.kwin.aurorae.v2")
-        core.write("kwinrc", "org.kde.kdecoration2", "theme", "__aurorae__svg__Niebla")
+        configure_window_decoration()
+        configure_gtk_window_controls()
         core.write("kwinrc", "Plugins", "magiclampEnabled", True)
-        core.command("plasma-apply-colorscheme", "NieblaArchivos", check=False)
+        configure_file_appearance()
         core.write("kscreenlockerrc", "Greeter", "WallpaperPlugin", "local.niebla.horas")
         group = ["--group", "Greeter", "--group", "Wallpaper", "--group", "local.niebla.horas", "--group", "General"]
         for key, value in {"LockMode": "true", "Schedule": "night", "PauseOnBattery": "true"}.items():

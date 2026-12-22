@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: MIT */
+windowcontrols button.close > image,
+windowcontrols button.minimize > image,
+windowcontrols button.maximize > image {
+    min-width: 14px;
+    min-height: 14px;
+    border-radius: 50%;
+    color: transparent;
+    -gtk-icon-size: 9px;
+}
+
+windowcontrols button.close > image { background-color: #ee8d9c; }
+windowcontrols button.minimize > image { background-color: #e9bf78; }
+windowcontrols button.maximize > image { background-color: #8bd1a9; }
+
+windowcontrols button:hover > image,
+windowcontrols button:focus-visible > image {
+    color: #211b29;
+}
+
+windowcontrols button:backdrop > image {
+    opacity: .55;
+}

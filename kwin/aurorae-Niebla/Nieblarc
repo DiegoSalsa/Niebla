@@ -2,8 +2,8 @@
 TitleAlignment=Center
 TitleVerticalAlignment=Center
 Animation=130
-ActiveTextColor=233,239,242,255
-InactiveTextColor=180,191,197,255
+ActiveTextColor=235,229,241,255
+InactiveTextColor=176,168,185,255
 UseTextShadow=false
 LeftButtons=XIA
 RightButtons=

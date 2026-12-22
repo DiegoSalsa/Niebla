@@ -54,3 +54,32 @@
   .urlbarView-row-inner { border-radius: 8px !important; }
   menupopup { --panel-border-radius: 12px !important; }
 }
+
+/* Firefox dibuja sus propios botones cuando las pestañas ocupan la barra. */
+@media (-moz-platform: linux) {
+  :root[customtitlebar] .titlebar-buttonbox {
+    --titlebar-button-size: 13.6px;
+    --titlebar-button-spacing: 5.5px;
+    --titlebar-button-end-spacing: 9px;
+    align-items: center;
+  }
+  :root[customtitlebar] .titlebar-close { --niebla-control: #ee8d9c; }
+  :root[customtitlebar] .titlebar-min { --niebla-control: #e9bf78; }
+  :root[customtitlebar] :is(.titlebar-max, .titlebar-restore) { --niebla-control: #8bd1a9; }
+  :root[customtitlebar] .titlebar-button > .toolbarbutton-icon {
+    background-color: var(--niebla-control) !important;
+    background-size: 9px;
+    color: transparent !important;
+  }
+  :root[customtitlebar] .titlebar-button:hover > .toolbarbutton-icon,
+  :root[customtitlebar] .titlebar-button:focus-visible > .toolbarbutton-icon {
+    color: #211b29 !important;
+    background-color: color-mix(in srgb, var(--niebla-control) 82%, white) !important;
+  }
+  :root[customtitlebar] .titlebar-button:hover:active > .toolbarbutton-icon {
+    background-color: color-mix(in srgb, var(--niebla-control) 78%, #211b29) !important;
+  }
+  :root[customtitlebar] .titlebar-button:not(:hover, :focus-visible) > .toolbarbutton-icon:-moz-window-inactive {
+    background-color: color-mix(in srgb, var(--niebla-control) 44%, #302b37) !important;
+  }
+}

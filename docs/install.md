@@ -26,6 +26,8 @@ Choose `y` to install the widgets and apply the panel layout, palette, window de
 
 Use `./install.py install` to register the components without applying the Niebla layout or appearance. To configure those separately, add `--layout` or `--apply-appearance`. Add `--empty-desktop` with the layout if you want a clean desktop view while keeping the files in your Desktop directory. Pass `--project-root "$HOME/Projects"` with either installation command to register an existing project directory.
 
+The Niebla appearance includes lavender folder icons and the Ciruela palette. Window controls are supplied by Aurorae for KWin windows, by Breeze for GTK 3, and by the Niebla stylesheet for standard GTK 4 headers. Applications with their own title bars need application-specific support.
+
 The desktop setup runs as your user. Firefox styling and Fedora boot themes are optional separate steps. The music widget uses the player you already run through MPRIS. The project tools use Git, your editor and any development runtimes you already have configured.
 
 ## Music and Spotify Connect
@@ -64,4 +66,4 @@ Forecasts are requested from [Open-Meteo](https://open-meteo.com/en/docs) with c
 
 Backups live under `${XDG_STATE_HOME:-$HOME/.local/state}/niebla/backups`. `restore` saves the current state before restoring the selected snapshot and reloads Plasma. `uninstall` restores the initial managed configuration. If you moved the source checkout, the installed recovery script is under `${XDG_DATA_HOME:-$HOME/.local/share}/niebla-suite/install.py`.
 
-For Firefox styles, use `./firefox/profile.py install` and restart Firefox normally. To revert them, close Firefox and run `./firefox/profile.py uninstall`. Follow the [Fedora boot and recovery guide](arranque.md) if you choose to install Plymouth and Plasma Login Manager artwork.
+For Firefox styles and the Niebla window controls in the tab bar, use `./firefox/profile.py install` and restart Firefox normally. To revert them, close Firefox and run `./firefox/profile.py uninstall`. Follow the [Fedora boot and recovery guide](arranque.md) if you choose to install Plymouth and Plasma Login Manager artwork.
