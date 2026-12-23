@@ -198,6 +198,7 @@ class RemoteModel : ViewModel() {
                 withContext(NonCancellable + Dispatchers.IO) {
                     track?.release()
                     if (session != null) runCatching { connected.request("stop", JSONObject().put("session", session)) }
+                    connected.close()
                 }
                 running = false
                 active = false
@@ -219,7 +220,23 @@ class RemoteModel : ViewModel() {
 @Composable
 private fun RemoteScreen(model: RemoteModel) {
     val context = LocalContext.current
-    val preferences = remember { context.getSharedPreferences("connection", Context.MODE_PRIVATE) }
+    val preferences = remember {
+        context.getSharedPreferences("connection", Context.MODE_PRIVATE).also { saved ->
+            // Optional private pairing profile delivered only in a personal APK.
+            runCatching {
+                val profile = JSONObject(context.assets.open("remote-profile.json").bufferedReader().use { it.readText() })
+                val id = profile.getString("id")
+                if (saved.getString("profileId", "") != id) {
+                    Relay(profile.getString("relayHost"), profile.getInt("relayPort"), profile.getString("relayChannel"), "wss")
+                    require(profile.getString("code").matches(Regex("[A-Z2-7]{52}")))
+                    saved.edit().putString("profileId", id).putString("host", profile.getString("host"))
+                        .putString("port", profile.getString("port")).putString("code", profile.getString("code"))
+                        .putString("relayHost", profile.getString("relayHost")).putString("relayPort", profile.getString("relayPort"))
+                        .putString("relayChannel", profile.getString("relayChannel")).putString("relayMode", "wss").apply()
+                }
+            }
+        }
+    }
     var host by rememberSaveable { mutableStateOf(preferences.getString("host", "") ?: "") }
     var code by rememberSaveable { mutableStateOf(preferences.getString("code", "") ?: "") }
     var port by rememberSaveable { mutableStateOf(preferences.getString("port", "42772") ?: "42772") }
@@ -229,13 +246,14 @@ private fun RemoteScreen(model: RemoteModel) {
     var relayHost by rememberSaveable { mutableStateOf(preferences.getString("relayHost", "") ?: "") }
     var relayPort by rememberSaveable { mutableStateOf(preferences.getString("relayPort", "4433") ?: "4433") }
     var relayChannel by rememberSaveable { mutableStateOf(preferences.getString("relayChannel", "") ?: "") }
+    var relayMode by rememberSaveable { mutableStateOf(preferences.getString("relayMode", "tcp") ?: "tcp") }
     var showRelay by remember { mutableStateOf(relayHost.isNotBlank()) }
     var formError by remember { mutableStateOf("") }
     var codex by remember { mutableStateOf<LinkClient?>(null) }
-    fun relay() = if (relayHost.isBlank()) null else Relay(relayHost.trim(), relayPort.toInt(), relayChannel.trim())
+    fun relay() = if (relayHost.isBlank()) null else Relay(relayHost.trim(), relayPort.toInt(), relayChannel.trim(), relayMode)
     fun rememberConnection() {
         preferences.edit().putString("host", host).putString("port", port).putString("code", code)
-            .putString("relayHost", relayHost).putString("relayPort", relayPort).putString("relayChannel", relayChannel).apply()
+            .putString("relayHost", relayHost).putString("relayPort", relayPort).putString("relayChannel", relayChannel).putString("relayMode", relayMode).apply()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { codex = null }
     if (codex != null) {
@@ -310,6 +328,11 @@ private fun RemoteScreen(model: RemoteModel) {
                 }
                 TextButton(onClick = { showRelay = !showRelay }) { Text("Conexión por Internet") }
                 if (showRelay) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(relayMode == "wss", { relayMode = if (it) "wss" else "tcp"; relayPort = if (it) "443" else "4433" })
+                        Spacer(Modifier.width(12.dp))
+                        Text("Retransmisión WebSocket (Vercel)")
+                    }
                     OutlinedTextField(relayHost, { relayHost = it }, label = { Text("Servidor de retransmisión") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(relayPort, { relayPort = it }, label = { Text("Puerto del servidor") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(relayChannel, { relayChannel = it }, label = { Text("Canal de retransmisión") }, modifier = Modifier.fillMaxWidth())

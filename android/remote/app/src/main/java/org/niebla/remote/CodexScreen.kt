@@ -75,7 +75,7 @@ fun CodexScreen(client: LinkClient, onBack: () -> Unit) {
                 }
             }
         } finally {
-            withContext(NonCancellable + Dispatchers.IO) { runCatching { client.request("codex/disconnect") } }
+            withContext(NonCancellable + Dispatchers.IO) { runCatching { client.request("codex/disconnect") }; client.close() }
         }
     }
 
