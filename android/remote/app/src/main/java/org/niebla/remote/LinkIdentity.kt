@@ -17,7 +17,7 @@ import javax.net.ssl.X509TrustManager
 import javax.security.auth.x500.X500Principal
 
 class LinkIdentity {
-    private val alias = "niebla-link-mobile"
+    private val alias = "niebla-link-mobile-tls"
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     init {
@@ -25,7 +25,9 @@ class LinkIdentity {
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
                 initialize(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
                     .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                    .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
+                    // Conscrypt signs the pre-hashed TLS transcript through NONEwithECDSA.
+                    .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256,
+                        KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
                     .setCertificateSubject(X500Principal("CN=Niebla Remote"))
                     .setCertificateSerialNumber(BigInteger.ONE)
                     .setCertificateNotBefore(Date(System.currentTimeMillis() - 86_400_000))
@@ -34,6 +36,8 @@ class LinkIdentity {
                 generateKeyPair()
             }
         }
+        // The development identity omitted DIGEST_NONE and cannot sign TLS handshakes.
+        if (store.containsAlias("niebla-link-mobile")) store.deleteEntry("niebla-link-mobile")
     }
 
     private val certificate get() = store.getCertificate(alias) as X509Certificate
