@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.Niebla" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowBackground">#201924</item>
+        <item name="android:colorAccent">#C9ADEB</item>
+    </style>
+</resources>
