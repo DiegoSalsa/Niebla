@@ -27,6 +27,7 @@ from niebla_link_clipboard import safe_text
 import niebla_link_desktop as desktop_share
 import niebla_link_discovery as discovery
 import niebla_link_projects as project_sync
+import niebla_link_remote as remote_desktop
 import niebla_link_settings as settings_sync
 import niebla_link_terminal as terminal
 import niebla_link_transport as net
@@ -37,7 +38,7 @@ NAME = "org.niebla.Link"
 LINK_VERSION = "1.2"
 PATH = "/org/niebla/Link"
 PROPERTIES = "org.freedesktop.DBus.Properties"
-CAPABILITIES = {"clipboard", "clipboardSync", "files", "metrics", "settings", "terminal", "projects", "wake", "input", "audio"}
+CAPABILITIES = {"clipboard", "clipboardSync", "files", "metrics", "settings", "terminal", "projects", "wake", "input", "audio"} | remote_desktop.CAPS
 SENSOR_SERVICE = "org.kde.ksystemstats1"
 SENSOR_PATH = "/org/kde/ksystemstats1"
 SENSORS = {"cpu/all/usage": "cpu", "memory/physical/usedPercent": "ram", "gpu/all/usage": "gpu"}
@@ -201,6 +202,7 @@ class Link:
         self.servers = []
         self.connections = set()
         self.desktop = desktop_share.Desktop(self, directory)
+        self.remote_desktop = remote_desktop.Remote(self)
 
     def trust(self, peers):
         return net.tls(self.pem, server=True, certificates=[peer["certificate"] for peer in peers.values()])
@@ -230,6 +232,7 @@ class Link:
                     process.terminate()
             for connection in self.connections:
                 net.shutdown(connection)
+        self.remote_desktop.stop()
         self.desktop.close()
         self.terminals.close_peer()
         for server in self.servers:
@@ -401,7 +404,7 @@ class Link:
                     **desktop_peers.get(peer, {}),
                 })
             return {"id": self.id, "version": LINK_VERSION, "devices": devices, "discovery": len(self.avahi) == 2,
-                    "error": self.error, "desktop": desktop_state}
+                    "error": self.error, "desktop": desktop_state, "remote": self.remote_desktop.view()}
 
     def require(self, peer, cap=None, ticket=None):
         allowed = self.peers.get(peer)
@@ -437,6 +440,26 @@ class Link:
         raise ValueError("El equipo no responde para emparejarse.")
 
     def local(self, action, peer, value):
+        if action == "remotePair":
+            data = json.loads(value)
+            certificate, name = data.get("certificate", ""), data.get("name", "")
+            if not isinstance(certificate, str) or len(certificate) > 4096 or not isinstance(name, str) or not 1 <= len(name) <= 120:
+                raise ValueError("Identidad móvil inválida.")
+            import ssl
+            if certificate.count(net.PEM_END) != 1 or "PRIVATE KEY" in certificate:
+                raise ValueError("Se requiere únicamente el certificado público.")
+            if not net.DEVICE.fullmatch(peer) or peer == self.id or net.device_id(ssl.PEM_cert_to_DER_cert(certificate)) != peer:
+                raise ValueError("El certificado no coincide con el código del teléfono.")
+            with self.lock:
+                if peer not in self.peers:
+                    if len(self.peers) >= 32:
+                        raise ValueError("Se alcanzó el máximo de 32 equipos emparejados.")
+                    self.update_peers(self.peers | {peer: {"name": name, "certificate": certificate, "allowed": []}})
+                    self.permissions[peer] = {None: object()}
+            return
+        if action == "remoteStop":
+            self.remote_desktop.stop(peer)
+            return
         if not net.DEVICE.fullmatch(peer) or peer == self.id:
             raise ValueError("Equipo inválido.")
         if action == "forget":
@@ -450,6 +473,7 @@ class Link:
             self.settings.forget(peer)
             self.terminals.close_peer(peer)
             self.projects.forget(peer)
+            self.remote_desktop.stop(peer)
             self.desktop.revoke(peer, forget=True)
             return
         if action == "desktopLayout":
@@ -540,6 +564,8 @@ class Link:
                     self.permissions[peer][value] = object()
                     if value == "clipboard":
                         self.texts.pop(peer, None)
+            if action == "revoke" and value in remote_desktop.CAPS:
+                self.remote_desktop.stop(peer, value)
             if action == "revoke" and value == "terminal":
                 self.terminals.close_peer(peer)
             if action == "revoke" and value in desktop_share.CAPS:
@@ -987,6 +1013,8 @@ class Link:
         return {}
 
     def remote(self, request, peer, method):
+        if request.path.startswith("/v1/remote/"):
+            return self.remote_desktop.request(request, peer, method)
         actions = {("GET", "/v1/status"): None, ("GET", "/v1/metrics"): "metrics",
                    ("GET", "/v1/clipboard"): "clipboard", ("POST", "/v1/clipboard"): "clipboard",
                    ("GET", "/v1/file"): "files",
@@ -1108,6 +1136,7 @@ class Session:
         self.link.auto_settings(now)
         self.link.terminals.expire(now)
         self.link.desktop.tick(now)
+        self.link.remote_desktop.tick(now)
         state = self.encode()
         if state != self.previous:
             self.previous = state

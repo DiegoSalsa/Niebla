@@ -137,6 +137,16 @@ ColumnLayout {
             text: link.state.id || ""
         }
 
+        SettingRow {
+            title: qsTr("Niebla Remote")
+            detail: link.state.remote?.peer ? qsTr("Sesión remota · ") + (link.state.remote.status === "pending" ? qsTr("Esperando autorización") : qsTr("Conectada")) : qsTr("Escritorio remoto desde Android")
+            action: link.state.remote?.peer ? qsTr("Desconectar") : qsTr("Añadir teléfono")
+            onActivated: {
+                if (link.state.remote?.peer) link.act("remoteStop", link.state.remote.peer, "");
+                else mobilePair.open();
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
             C.Label {
@@ -217,7 +227,10 @@ ColumnLayout {
                     { key: "projects", name: qsTr("Continuar mis proyectos compartidos") },
                     { key: "wake", name: qsTr("Permitir preparar mi encendido remoto") },
                     { key: "input", name: qsTr("Controlar mi teclado y puntero") },
-                    { key: "audio", name: qsTr("Compartir audio conmigo") }
+                    { key: "audio", name: qsTr("Compartir audio conmigo") },
+                    { key: "remoteScreen", name: qsTr("Remote · Ver mis pantallas") },
+                    { key: "remoteInput", name: qsTr("Remote · Controlar mi escritorio") },
+                    { key: "remoteAudio", name: qsTr("Remote · Escuchar mi salida de audio") }
                 ]
                 SettingRow {
                     required property var modelData
@@ -676,6 +689,29 @@ ColumnLayout {
                 }
                 C.Button { text: qsTr("Cancelar"); onClicked: projectConflict.close() }
             }
+        }
+    }
+
+    C.Dialog {
+        id: mobilePair
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(link.width, 480)
+        title: qsTr("Emparejar teléfono")
+        standardButtons: C.Dialog.Ok | C.Dialog.Cancel
+        onOpened: { mobileName.text = ""; mobileCode.text = ""; mobileCert.text = ""; }
+        onAccepted: link.act("remotePair", mobileCode.text.replace(/[-\s]/g, "").toUpperCase(),
+                             JSON.stringify({name: mobileName.text, certificate: mobileCert.text}))
+        ColumnLayout {
+            width: parent.width
+            C.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Comprueba el código completo en Niebla Remote y pega el certificado público del teléfono. Después habilita los permisos del equipo.")
+            }
+            C.TextField { id: mobileName; Layout.fillWidth: true; placeholderText: qsTr("Nombre del teléfono") }
+            C.TextField { id: mobileCode; Layout.fillWidth: true; placeholderText: qsTr("Código SHA-256 de 52 caracteres") }
+            C.TextArea { id: mobileCert; Layout.fillWidth: true; Layout.preferredHeight: 120; placeholderText: qsTr("Certificado público PEM"); wrapMode: Text.WrapAnywhere }
         }
     }
 

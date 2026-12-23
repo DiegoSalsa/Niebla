@@ -9,6 +9,7 @@ DEST = "org.freedesktop.portal.Desktop"
 PATH = "/org/freedesktop/portal/desktop"
 CAPTURE = "org.freedesktop.portal.InputCapture"
 REMOTE = "org.freedesktop.portal.RemoteDesktop"
+SCREENCAST = "org.freedesktop.portal.ScreenCast"
 SESSION = "org.freedesktop.portal.Session"
 REQUEST = "org.freedesktop.portal.Request"
 DEVICES = 3  # keyboard + pointer; no screen cast or clipboard requested
@@ -128,6 +129,40 @@ class Portal:
         if granted & DEVICES != DEVICES:
             raise ConsentError("La autorización de Wayland debe incluir teclado y puntero.")
         return session, result.get("restore_token")
+
+    def desktop(self, control, persist=False, restore=None):
+        interface = REMOTE if control else SCREENCAST
+        created = self.request(interface, "CreateSession", "(a{sv})",
+                               ({"session_handle_token": variant("s", token())},))
+        session = created["session_handle"]
+        self.sessions.append(session)
+        sources = {"types": variant("u", 1), "multiple": variant("b", True),
+                   "cursor_mode": variant("u", 2)}
+        persistence = {"persist_mode": variant("u", 2 if persist else 0)}
+        if persist and restore:
+            persistence["restore_token"] = variant("s", restore)
+        if control:
+            devices = {"types": variant("u", DEVICES)}
+            if self.version(REMOTE) >= 2:
+                devices.update(persistence)
+            self.request(REMOTE, "SelectDevices", "(oa{sv})", (session, devices))
+        elif self.version(SCREENCAST) >= 4:
+            sources.update(persistence)
+        self.request(SCREENCAST, "SelectSources", "(oa{sv})", (session, sources))
+        result = self.request(interface, "Start", "(osa{sv})", (session, "", {}))
+        if control and result.get("devices", 0) & DEVICES != DEVICES:
+            raise ConsentError("Wayland no autorizó el teclado y el puntero.")
+        if not result.get("streams"):
+            raise ConsentError("Wayland no autorizó ningún monitor.")
+        return session, result["streams"], result.get("restore_token")
+
+    def pipewire(self, session):
+        returned, descriptors = self.connection.call_with_unix_fd_list_sync(
+            DEST, PATH, SCREENCAST, "OpenPipeWireRemote",
+            variant("(oa{sv})", (session, {})), GLib.VariantType.new("(h)"),
+            Gio.DBusCallFlags.NONE, 5000, None, None)
+        index, = returned.unpack()
+        return descriptors.get(index)
 
     def eis(self, interface, session):
         returned, descriptors = self.connection.call_with_unix_fd_list_sync(DEST, PATH, interface, "ConnectToEIS",
