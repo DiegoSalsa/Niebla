@@ -29,6 +29,7 @@ import niebla_link_discovery as discovery
 import niebla_link_projects as project_sync
 import niebla_link_remote as remote_desktop
 import niebla_link_remote_codex as remote_codex
+from niebla_link_remote_network import RemoteNetwork
 import niebla_link_settings as settings_sync
 import niebla_link_terminal as terminal
 import niebla_link_transport as net
@@ -205,6 +206,7 @@ class Link:
         self.desktop = desktop_share.Desktop(self, directory)
         self.remote_desktop = remote_desktop.Remote(self)
         self.remote_codex = remote_codex.CodexRemote(self)
+        self.remote_network = RemoteNetwork(self, directory)
 
     def trust(self, peers):
         return net.tls(self.pem, server=True, certificates=[peer["certificate"] for peer in peers.values()])
@@ -225,6 +227,7 @@ class Link:
             raise
         for server in self.servers:
             Thread(target=server.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True).start()
+        self.remote_network.start()
 
     def stop(self):
         self.closed.set()
@@ -234,6 +237,7 @@ class Link:
                     process.terminate()
             for connection in self.connections:
                 net.shutdown(connection)
+        self.remote_network.stop()
         self.remote_desktop.stop()
         self.remote_codex.stop()
         self.desktop.close()
@@ -408,7 +412,7 @@ class Link:
                 })
             return {"id": self.id, "version": LINK_VERSION, "devices": devices, "discovery": len(self.avahi) == 2,
                     "error": self.error, "desktop": desktop_state, "remote": self.remote_desktop.view(),
-                    "remoteCodex": self.remote_codex.view()}
+                    "remoteNetwork": self.remote_network.view(), "remoteCodex": self.remote_codex.view()}
 
     def require(self, peer, cap=None, ticket=None):
         allowed = self.peers.get(peer)
@@ -444,6 +448,11 @@ class Link:
         raise ValueError("El equipo no responde para emparejarse.")
 
     def local(self, action, peer, value):
+        if action == "remoteNetwork":
+            self.remote_network.configure(json.loads(value))
+            self.remote_desktop.stop()
+            self.remote_codex.stop()
+            return
         if action == "remotePair":
             data = json.loads(value)
             certificate, name = data.get("certificate", ""), data.get("name", "")

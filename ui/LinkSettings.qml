@@ -155,6 +155,13 @@ ColumnLayout {
             onActivated: link.act("remoteStop", link.state.remoteCodex.peer, "")
         }
 
+        SettingRow {
+            title: qsTr("Conexiones por Internet")
+            detail: link.state.remoteNetwork?.error || (link.state.remoteNetwork?.relay ? qsTr("Retransmisor disponible") : link.state.remoteNetwork?.direct ? qsTr("Escucha directa habilitada") : qsTr("Solo red local"))
+            action: qsTr("Configurar")
+            onActivated: remoteNetwork.open()
+        }
+
         RowLayout {
             Layout.fillWidth: true
             C.Label {
@@ -700,6 +707,40 @@ ColumnLayout {
                 }
                 C.Button { text: qsTr("Cancelar"); onClicked: projectConflict.close() }
             }
+        }
+    }
+
+    C.Dialog {
+        id: remoteNetwork
+        modal: true
+        anchors.centerIn: parent
+        width: Math.min(link.width, 480)
+        title: qsTr("Conexiones por Internet")
+        standardButtons: C.Dialog.Ok | C.Dialog.Cancel
+        onOpened: {
+            const options = link.state.remoteNetwork?.options || {};
+            directRemote.checked = options.direct || false;
+            directPort.text = String(options.port || 42773);
+            relayHost.text = options.relayHost || "";
+            relayPort.text = String(options.relayPort || 4433);
+            relayChannel.text = options.channel || "";
+        }
+        onAccepted: link.act("remoteNetwork", "", JSON.stringify({
+            direct: directRemote.checked, port: Number(directPort.text),
+            relayHost: relayHost.text, relayPort: Number(relayPort.text), channel: relayChannel.text
+        }))
+        ColumnLayout {
+            width: parent.width
+            C.CheckBox { id: directRemote; text: qsTr("Permitir escucha directa por Internet") }
+            C.TextField { id: directPort; Layout.fillWidth: true; placeholderText: qsTr("Puerto directo") }
+            C.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("El servidor de retransmisión debe usar un certificado TLS válido. Introduce el mismo canal aleatorio en el teléfono y en este equipo.")
+            }
+            C.TextField { id: relayHost; Layout.fillWidth: true; placeholderText: qsTr("Servidor de retransmisión") }
+            C.TextField { id: relayPort; Layout.fillWidth: true; placeholderText: qsTr("Puerto del servidor") }
+            C.TextField { id: relayChannel; Layout.fillWidth: true; placeholderText: qsTr("Canal hexadecimal de 64 caracteres") }
         }
     }
 

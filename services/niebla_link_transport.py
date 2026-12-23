@@ -269,6 +269,11 @@ class Request(BaseHTTPRequestHandler):
         self.header_deadline.cancel()
         self.body_started = False
         peer = device_id(self.connection.getpeercert(binary_form=True))
+        if getattr(self.server, "remote_only", False) and not self.path.startswith("/v1/remote/"):
+            if method == "POST":
+                self.discard_small_body()
+            self.respond(404, {"error": "Operación desconocida."})
+            return
         live = LIVE_PATHS.get(self.path) if method == "POST" else None
         gate = self.server.live_slots if live else self.server.normal_slots
         if not gate.acquire(blocking=False):
