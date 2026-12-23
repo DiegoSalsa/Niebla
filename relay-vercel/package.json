@@ -2,10 +2,12 @@
   "name": "niebla-remote-relay",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test", "start": "node local.mjs" },
+  "scripts": {
+    "test": "node --test",
+    "start": "node local.mjs"
+  },
   "dependencies": {
     "@vercel/functions": "^3.0.0",
-    "ioredis": "^5.8.0",
     "ws": "^8.18.3"
   }
 }

@@ -43,16 +43,25 @@ La transmisión utiliza fotogramas JPEG y audio PCM estéreo de 48 kHz sobre sol
 
 En LAN, Remote comparte la escucha HTTPS de Link. Para acceso directo por Internet, activa la escucha independiente de Remote desde Niebla Settings → Conexiones por Internet. Su puerto predeterminado es 42773. Este puerto solo admite las operaciones de Remote para certificados emparejados. Si el anfitrión dispone de una dirección alcanzable por el teléfono, introduce esa dirección y puerto. La conexión directa a través de NAT requiere que exista una ruta hacia el puerto.
 
-Cuando la conexión directa no esté disponible, ejecuta el servidor de señalización y retransmisión en una máquina con dirección pública y certificado TLS válido:
+### Retransmisor WebSocket
+
+El proyecto Node.js de `relay-vercel/` se puede desplegar como Vercel Function con Fluid Compute. La configuración usa São Paulo (`gru1`) y el endpoint `/api/relay`. Necesita un dominio de producción accesible para las aplicaciones de escritorio y Android.
+
+1. Genera un canal hexadecimal con `openssl rand -hex 32` y conserva el valor fuera de Git. Calcula SHA-256 sobre el texto hexadecimal, sin el salto de línea, y configura solo esa huella en la variable de producción `NIEBLA_RELAY_CHANNEL_HASH`.
+2. En el PC, abre Niebla Settings → Niebla Link → Conexiones por Internet. Selecciona WebSocket, escribe el nombre del servidor, puerto 443 y el canal. El servicio de escritorio utiliza libsoup 3 con introspección de GObject para conectarse por WSS.
+3. En el teléfono, configura el mismo servidor y canal. Si la LAN deja de estar accesible, el cliente cambia a Internet automáticamente. **Usar Internet incluso en la red local** permite verificar la ruta por Vercel desde casa. La sesión indica qué ruta está usando.
+
+El PC inicia conexiones salientes por HTTPS y WSS. Link aplica los permisos y verifica ambos certificados dentro del túnel TLS 1.3. Vercel recibe solo los bytes cifrados. Cuando el PC y Android llegan a distintas instancias de Vercel, estas usan el Runtime Cache regional para intercambiar fragmentos numerados de cifrado, con una caducidad de 25 segundos. Las conexiones se renuevan antes del límite de duración de Vercel. Las pulsaciones o instrucciones de entrega incierta no se reenvían automáticamente.
+
+### Retransmisor TCP autohospedado
+
+El transporte anterior sigue disponible en una máquina con dirección pública y certificado TLS válido:
 
 ```sh
 python3 services/niebla_remote_relay.py --port 4433 --certificate /ruta/certificado.pem --key /ruta/clave.pem
-openssl rand -hex 32
 ```
 
-Configura el nombre DNS del servidor, puerto, y el canal aleatorio resultante tanto en Settings como en el teléfono. El escritorio inicia conexiones salientes al servidor. El cliente intenta conexión directa primero y utiliza la retransmisión si la apertura TCP directa falla. El retransmisor empareja ambas conexiones mediante el canal y transporta los bytes TLS mutuos de Link, cuyo contenido permanece cifrado de extremo a extremo. Cada instalación necesita su propio canal. El servidor limita conexiones simultáneas y espera de sesiones.
-
-La versión inicial admite conexión directa a direcciones alcanzables y retransmisión. El establecimiento automático P2P mediante ICE/STUN y perforación de NAT es trabajo pendiente. La retransmisión necesita un servidor que el usuario opere, con su certificado válido y puerto accesible.
+Selecciona el modo TCP e introduce el mismo servidor, puerto y canal en ambos equipos. La conexión P2P directa automática a través de NAT mediante ICE/STUN sigue pendiente. La retransmisión por Vercel permite usar redes diferentes incluso sin abrir un puerto en el router.
 
 ## Codex
 

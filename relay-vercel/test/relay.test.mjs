@@ -51,3 +51,44 @@ test("rendezvous is authenticated and relays opaque binary frames in both direct
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test("two function instances relay encrypted frames in order via expiring mailboxes", async () => {
+  const values = new Map();
+  const cache = {
+    get: async key => values.get(key),
+    set: async (key, value, options) => {
+      assert.equal(options.ttl, 25);
+      values.set(key, value);
+    },
+  };
+  const servers = [createRelay({ secret, cache }), createRelay({ secret, cache })];
+  await Promise.all(servers.map(async server => {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+  }));
+  const [host, phone] = servers.map((server, index) =>
+    socket("ws://127.0.0.1:" + server.address().port + "/api/relay", index ? "connect" : "listen")
+  );
+  try {
+    const [[a], [b]] = await Promise.all([once(host, "message"), once(phone, "message")]);
+    assert.equal(a.toString(), "OK");
+    assert.equal(b.toString(), "OK");
+    const received = [];
+    const complete = new Promise(resolve => host.on("message", (buffer, binary) => {
+      assert(binary);
+      received.push(buffer);
+      if (received.length === 3) resolve();
+    }));
+    const chunks = [Buffer.alloc(65536, 23), Buffer.from([255, 0]), Buffer.from("ciphertext")];
+    chunks.forEach(chunk => phone.send(chunk));
+    await complete;
+    assert.deepEqual(received, chunks);
+    const answer = once(phone, "message");
+    host.send(Buffer.from("ciphertext response"));
+    assert.equal((await answer)[0].toString(), "ciphertext response");
+  } finally {
+    host.terminate();
+    phone.terminate();
+    await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
+  }
+});
