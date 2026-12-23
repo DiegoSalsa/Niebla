@@ -1,0 +1,8 @@
+{
+  "framework": null,
+  "fluid": true,
+  "regions": ["gru1"],
+  "functions": {
+    "api/relay.js": { "maxDuration": 800 }
+  }
+}

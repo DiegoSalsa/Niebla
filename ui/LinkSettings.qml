@@ -725,10 +725,12 @@ ColumnLayout {
             relayHost.text = options.relayHost || "";
             relayPort.text = String(options.relayPort || 4433);
             relayChannel.text = options.channel || "";
+            relayWss.checked = options.relayMode === "wss";
         }
         onAccepted: link.act("remoteNetwork", "", JSON.stringify({
             direct: directRemote.checked, port: Number(directPort.text),
-            relayHost: relayHost.text, relayPort: Number(relayPort.text), channel: relayChannel.text
+            relayHost: relayHost.text, relayPort: Number(relayPort.text), channel: relayChannel.text,
+            relayMode: relayWss.checked ? "wss" : "tcp"
         }))
         ColumnLayout {
             width: parent.width
@@ -739,6 +741,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 text: qsTr("El servidor de retransmisión debe usar un certificado TLS válido. Introduce el mismo canal aleatorio en el teléfono y en este equipo.")
             }
+            C.CheckBox { id: relayWss; text: qsTr("Retransmisor por WebSocket (Vercel)"); onToggled: if (checked) relayPort.text = "443" }
             C.TextField { id: relayHost; Layout.fillWidth: true; placeholderText: qsTr("Servidor de retransmisión") }
             C.TextField { id: relayPort; Layout.fillWidth: true; placeholderText: qsTr("Puerto del servidor") }
             C.TextField { id: relayChannel; Layout.fillWidth: true; placeholderText: qsTr("Canal hexadecimal de 64 caracteres") }
