@@ -104,10 +104,10 @@ class RemoteModel : ViewModel() {
         events.cancelText()
     }
 
-    fun connect(host: String, port: String, code: String, control: Boolean, audio: Boolean, relay: Relay?) {
+    fun connect(host: String, port: String, code: String, control: Boolean, audio: Boolean, relay: Relay?, relayOnly: Boolean) {
         if (running) return
         val connected = try {
-            LinkClient(identity, host.trim(), port.toInt(), code.trim().uppercase(), relay)
+            LinkClient(identity, host.trim(), port.toInt(), code.trim().uppercase(), relay, relayOnly)
         } catch (failure: Exception) {
             status = failure.message ?: "Dirección inválida"
             return
@@ -164,7 +164,11 @@ class RemoteModel : ViewModel() {
                     pendingInput = result.optInt("pendingInput", 0).coerceIn(0, 256)
                     sendingText = events.hasText || (sendingText && pendingInput > 0)
                     active = current == "active"
-                    status = if (active) "Conexión cifrada · Niebla Link" else "Autoriza la sesión en Wayland"
+                    status = when {
+                        !active -> "Autoriza la sesión en Wayland"
+                        connected.usingRelay -> "Internet · conexión cifrada"
+                        else -> "Conexión cifrada · Niebla Link"
+                    }
                     monitors = result.optJSONArray("monitors")?.length() ?: 0
                     val elapsed = (System.nanoTime() - started) / 1_000_000
                     if (active) {
@@ -247,13 +251,14 @@ private fun RemoteScreen(model: RemoteModel) {
     var relayPort by rememberSaveable { mutableStateOf(preferences.getString("relayPort", "4433") ?: "4433") }
     var relayChannel by rememberSaveable { mutableStateOf(preferences.getString("relayChannel", "") ?: "") }
     var relayMode by rememberSaveable { mutableStateOf(preferences.getString("relayMode", "tcp") ?: "tcp") }
-    var showRelay by remember { mutableStateOf(relayHost.isNotBlank()) }
+    var relayOnly by rememberSaveable { mutableStateOf(preferences.getBoolean("relayOnly", false)) }
+    var showRelay by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf("") }
     var codex by remember { mutableStateOf<LinkClient?>(null) }
     fun relay() = if (relayHost.isBlank()) null else Relay(relayHost.trim(), relayPort.toInt(), relayChannel.trim(), relayMode)
     fun rememberConnection() {
         preferences.edit().putString("host", host).putString("port", port).putString("code", code)
-            .putString("relayHost", relayHost).putString("relayPort", relayPort).putString("relayChannel", relayChannel).putString("relayMode", relayMode).apply()
+            .putString("relayHost", relayHost).putString("relayPort", relayPort).putString("relayChannel", relayChannel).putString("relayMode", relayMode).putBoolean("relayOnly", relayOnly).apply()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { codex = null }
     if (codex != null) {
@@ -326,7 +331,9 @@ private fun RemoteScreen(model: RemoteModel) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(audio, { audio = it }); Spacer(Modifier.width(12.dp)); Text("Audio del escritorio")
                 }
-                TextButton(onClick = { showRelay = !showRelay }) { Text("Conexión por Internet") }
+                TextButton(onClick = { showRelay = !showRelay }) {
+                    Text(if (relayHost.isBlank()) "Conexión por Internet" else "Conexión por Internet configurada")
+                }
                 if (showRelay) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Switch(relayMode == "wss", { relayMode = if (it) "wss" else "tcp"; relayPort = if (it) "443" else "4433" })
@@ -335,16 +342,23 @@ private fun RemoteScreen(model: RemoteModel) {
                     }
                     OutlinedTextField(relayHost, { relayHost = it }, label = { Text("Servidor de retransmisión") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(relayPort, { relayPort = it }, label = { Text("Puerto del servidor") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(relayChannel, { relayChannel = it }, label = { Text("Canal de retransmisión") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(relayChannel, { relayChannel = it }, label = { Text("Canal de retransmisión") },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(relayOnly, { relayOnly = it }, enabled = relayHost.isNotBlank())
+                        Spacer(Modifier.width(12.dp))
+                        Text("Usar Internet incluso en la red local")
+                    }
                 }
                 Button(onClick = {
-                    runCatching { rememberConnection(); model.connect(host, port, code, input, audio, relay()) }
+                    runCatching { rememberConnection(); model.connect(host, port, code, input, audio, relay(), relayOnly && relayHost.isNotBlank()) }
                         .onFailure { formError = it.message ?: "Opciones inválidas" }
                 }, modifier = Modifier.fillMaxWidth()) { Text("Conectar al escritorio") }
                 OutlinedButton(onClick = {
                     runCatching {
                         rememberConnection()
-                        codex = LinkClient(model.identity, host.trim(), port.toInt(), code.trim().uppercase(), relay())
+                        codex = LinkClient(model.identity, host.trim(), port.toInt(), code.trim().uppercase(), relay(), relayOnly && relayHost.isNotBlank())
                     }.onFailure { formError = it.message ?: "Opciones inválidas" }
                 }, modifier = Modifier.fillMaxWidth()) { Text("Abrir sesiones de Codex") }
                 if (formError.isNotBlank()) Text(formError, color = MaterialTheme.colorScheme.error)

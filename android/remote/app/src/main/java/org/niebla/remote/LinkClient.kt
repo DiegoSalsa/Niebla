@@ -17,7 +17,7 @@ data class Relay(val host: String, val port: Int, val channel: String, val mode:
 }
 
 class LinkClient(identity: LinkIdentity, private val host: String, private val port: Int, code: String,
-                 private val relay: Relay? = null) : AutoCloseable {
+                 private val relay: Relay? = null, private val relayOnly: Boolean = false) : AutoCloseable {
     private val tls = identity.context(code)
     private val peerHost = host.ifBlank { "niebla-link" }
     private var retryDirectAt = 0L
@@ -25,10 +25,12 @@ class LinkClient(identity: LinkIdentity, private val host: String, private val p
     private var tunnelTls: SSLSocket? = null
     private var tunnelInput: BufferedInputStream? = null
     private var lastUse = 0L
+    @Volatile var usingRelay = false
+        private set
 
     init {
         require((host.isNotBlank() || relay != null) && host.none { it.isWhitespace() || it in "/@?#" })
-        require(port in 1..65535)
+        require(port in 1..65535 && (!relayOnly || relay != null))
     }
 
     private fun handshake(socket: SSLSocket) {
@@ -99,17 +101,21 @@ class LinkClient(identity: LinkIdentity, private val host: String, private val p
 
     @Synchronized
     fun request(action: String, value: JSONObject = JSONObject()): JSONObject {
-        if (host.isNotBlank() && tunnelTls == null && System.currentTimeMillis() >= retryDirectAt) {
+        if (!relayOnly && host.isNotBlank() && tunnelTls == null && System.currentTimeMillis() >= retryDirectAt) {
             val socket = try { direct() } catch (failure: Exception) {
                 if (relay == null) throw failure
                 retryDirectAt = System.currentTimeMillis() + 60_000
                 null
             }
-            if (socket != null) return socket.use {
-                exchange(it, BufferedInputStream(it.inputStream), action, value, persistent = false)
+            if (socket != null) {
+                usingRelay = false
+                return socket.use {
+                    exchange(it, BufferedInputStream(it.inputStream), action, value, persistent = false)
+                }
             }
         }
         val config = relay ?: error("El equipo no está disponible")
+        usingRelay = true
         if (config.mode == "tcp") return tcpRelay(config).use {
             exchange(it, BufferedInputStream(it.inputStream), action, value, persistent = false)
         }
