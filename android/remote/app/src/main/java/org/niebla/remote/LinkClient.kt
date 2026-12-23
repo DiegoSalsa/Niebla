@@ -22,8 +22,8 @@ class LinkClient(identity: LinkIdentity, private val host: String, private val p
         require(port in 1..65535)
     }
 
-    private fun direct(): Socket {
-        val socket = Socket()
+    private fun direct(): SSLSocket {
+        val socket = tls.socketFactory.createSocket() as SSLSocket
         try {
             socket.connect(InetSocketAddress(host, port), 2500)
             return socket
@@ -60,11 +60,17 @@ class LinkClient(identity: LinkIdentity, private val host: String, private val p
             } ?: throw failure
         }
         transport.use {
-            val socket = tls.socketFactory.createSocket(transport, host, port, true) as SSLSocket
+            val socket = if (transport is SSLSocket && transport.sslParameters.endpointIdentificationAlgorithm != "HTTPS") transport
+            else tls.socketFactory.createSocket(transport, host, port, true) as SSLSocket
             socket.use {
                 socket.soTimeout = if (action.startsWith("codex/")) 35000 else 6000
                 socket.enabledProtocols = arrayOf("TLSv1.3")
-                socket.startHandshake()
+                try {
+                    socket.startHandshake()
+                } catch (failure: Exception) {
+                    android.util.Log.e("NieblaRemote", "Mutual TLS handshake failed", failure)
+                    throw IllegalStateException("Autenticación TLS: " + (failure.message ?: failure.javaClass.simpleName), failure)
+                }
                 val body = value.toString().toByteArray(Charsets.UTF_8)
                 val headers = "POST /v1/remote/$action HTTP/1.0\r\nHost: $host\r\n" +
                     "Content-Type: application/json\r\nContent-Length: ${body.size}\r\n\r\n"

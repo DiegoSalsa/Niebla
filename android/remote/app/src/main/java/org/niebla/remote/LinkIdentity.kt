@@ -4,18 +4,15 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.math.BigInteger
-import java.net.Socket
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
-import java.security.Principal
-import java.security.PrivateKey
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import java.util.Date
 import javax.net.ssl.SSLContext
-import javax.net.ssl.X509KeyManager
+import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.X509TrustManager
 import javax.security.auth.x500.X500Principal
 
@@ -47,17 +44,9 @@ class LinkIdentity {
 
     fun context(expected: String): SSLContext {
         require(expected.matches(Regex("[A-Z2-7]{52}"))) { "Código del escritorio inválido" }
-        val client = object : X509KeyManager {
-            override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?) =
-                if (keyType?.startsWith("EC") == true) arrayOf(alias) else null
-            override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?) =
-                if (keyType?.any { it.startsWith("EC") } == true) alias else null
-            override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?) = null
-            override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?) = null
-            override fun getCertificateChain(alias: String?) = if (alias == this@LinkIdentity.alias) arrayOf(certificate) else null
-            override fun getPrivateKey(alias: String?): PrivateKey? =
-                if (alias == this@LinkIdentity.alias) store.getKey(alias, null) as PrivateKey else null
-        }
+        val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+            init(store, null)
+        }.keyManagers
         val trust = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
                 throw CertificateException("Cliente TLS inesperado")
@@ -69,7 +58,7 @@ class LinkIdentity {
             }
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }
-        return SSLContext.getInstance("TLSv1.3").apply { init(arrayOf(client), arrayOf(trust), null) }
+        return SSLContext.getInstance("TLS").apply { init(managers, arrayOf(trust), null) }
     }
 
     companion object {
