@@ -17,7 +17,8 @@ CONTROL = "remoteCodexControl"
 APPROVAL = "remoteCodexApproval"
 CAPS = {READ, CONTROL, APPROVAL}
 MAX_MESSAGE = 4 * 1024 * 1024
-APPROVALS = {"item/commandExecution/requestApproval", "item/fileChange/requestApproval"}
+APPROVALS = {"item/commandExecution/requestApproval", "item/fileChange/requestApproval",
+             "item/permissions/requestApproval"}
 EVENTS = {"turn/started", "turn/completed", "turn/diff/updated", "turn/plan/updated",
           "item/started", "item/completed", "item/agentMessage/delta", "serverRequest/resolved",
           "thread/status/changed"}
@@ -36,6 +37,7 @@ class AppServer:
         self.replies = {}
         self.events = deque(maxlen=128)
         self.pending = {}
+        self.items = {}
         self.selected = None
         self.loaded = None
         self.closed = False
@@ -71,6 +73,12 @@ class AppServer:
                         else:
                             self.send({"id": ident, "error": {"code": -32601, "message": "Unsupported request"}})
                     elif method in EVENTS:
+                        if method == "item/started":
+                            item = message.get("params", {}).get("item", {})
+                            if item.get("type") in ("fileChange", "commandExecution") and len(self.items) < 64:
+                                self.items[item.get("id")] = item
+                        if method == "item/completed":
+                            self.items.pop(message.get("params", {}).get("item", {}).get("id"), None)
                         if method == "serverRequest/resolved":
                             self.pending.pop(str(message.get("params", {}).get("requestId")), None)
                         self.events.append(message)
@@ -104,6 +112,7 @@ class AppServer:
         with self.condition:
             self.closed = True
             self.pending.clear()
+            self.items.clear()
             self.events.clear()
             self.condition.notify_all()
         if self.process.poll() is None:
@@ -124,7 +133,8 @@ class AppServer:
             while events and len(json.dumps(events, ensure_ascii=False).encode()) > 2 * 1024 * 1024:
                 events.pop(0)
             return {"events": events, "approvals": [
-                {"id": key, "method": value["method"], "params": value.get("params", {})}
+                {"id": key, "method": value["method"], "params": value.get("params", {}),
+                 "item": self.items.get(value.get("params", {}).get("itemId"), {})}
                 for key, value in self.pending.items()]}
 
     def decision(self, ident, decision):
@@ -137,7 +147,12 @@ class AppServer:
             choices = request.get("params", {}).get("availableDecisions")
             if isinstance(choices, list) and decision not in choices:
                 raise net.Rejected(400, "Codex no ofrece esta decisión.")
-            self.send({"id": request["id"], "result": {"decision": decision}})
+            result = {"decision": decision}
+            if request["method"] == "item/permissions/requestApproval":
+                # Grant exactly the permissions presented to the user, for this turn only.
+                permissions = request.get("params", {}).get("permissions", {})
+                result = {"permissions": permissions if decision == "accept" else {}, "scope": "turn"}
+            self.send({"id": request["id"], "result": result})
             self.pending.pop(ident, None)
 
 

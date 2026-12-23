@@ -64,7 +64,7 @@ fun CodexScreen(client: LinkClient, onBack: () -> Unit) {
                         when (event.optString("method")) {
                             "item/agentMessage/delta" -> progress = (progress + params.optString("delta")).takeLast(40000)
                             "turn/diff/updated" -> diff = params.optString("diff")
-                            "turn/plan/updated" -> progress = (progress + "\n" + params.optJSONArray("plan").toString()).takeLast(40000)
+                            "turn/plan/updated" -> progress = (progress + "\n" + params.optJSONArray("plan")?.toString().orEmpty()).takeLast(40000)
                             "turn/completed" -> progress = (progress + "\nTurno: " + params.optJSONObject("turn")?.optString("status")).takeLast(40000)
                         }
                     }
@@ -127,6 +127,7 @@ fun CodexScreen(client: LinkClient, onBack: () -> Unit) {
                         Column(Modifier.padding(12.dp)) {
                             Text("Autorización solicitada", style = MaterialTheme.typography.titleMedium)
                             Text(approval.optJSONObject("params")?.toString(2).orEmpty())
+                            approval.optJSONObject("item")?.takeIf { it.length() > 0 }?.let { Text(it.toString(2)) }
                             Row {
                                 for ((label, decision) in listOf("Autorizar" to "accept", "Rechazar" to "decline", "Cancelar" to "cancel")) {
                                     TextButton(onClick = {

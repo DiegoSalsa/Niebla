@@ -48,7 +48,7 @@ La versión inicial admite conexión directa a direcciones alcanzables y retrans
 
 ## Codex
 
-La vista de Codex usa el ejecutable local `codex app-server --listen stdio://`. Permite enumerar y leer conversaciones almacenadas, reanudar una, iniciar un turno, recibir actualizaciones y diffs, y responder a peticiones de autorización de ejecución y cambios de archivos que admite el protocolo. Las operaciones de control y aprobación requieren sus respectivos permisos de Link, además de la lectura.
+La vista de Codex usa el ejecutable local `codex app-server --listen stdio://`. Permite enumerar y leer conversaciones almacenadas, reanudar una, iniciar un turno, recibir actualizaciones y diffs, y responder a peticiones de autorización de ejecución, cambios de archivos y permisos para el turno que admite el protocolo. Las operaciones de control y aprobación requieren sus respectivos permisos de Link, además de la lectura.
 
 Remote utiliza la configuración y las políticas locales de Codex. Un App Server independiente puede reanudar sesiones almacenadas compatibles. Para conversaciones con turnos activos en otro proceso, Remote comprueba el registro local de actividad y requiere continuar desde el escritorio remoto. La afiliación a una cuenta, el proveedor, las herramientas solicitadas y el formato de almacenamiento pueden limitar la reanudación. Las autorizaciones de otros clientes de Codex y de otros perfiles de Puro Accounts requieren usar el cliente que tiene activa esa sesión; Remote no modifica sus configuraciones ni sus credenciales.
 
@@ -64,7 +64,7 @@ Remote utiliza la configuración y las políticas locales de Codex. Un App Serve
 
 Durante el desarrollo se ejecutaron las pruebas existentes de Niebla, nuevas pruebas de emparejamiento, permisos separados y revocación, aislamiento de la escucha directa y retransmisión TLS mutua con dos certificados. También se compiló el APK y se verificó su firma de depuración.
 
-En el host de referencia se confirmaron RemoteDesktop v2, ScreenCast v6 y los plugins GStreamer. Con Codex CLI 0.178.0 se enumeraron 13 sesiones existentes, se consultó el historial de una sesión guardada y se reanudó mediante App Server, sin iniciar un turno. La integración con el cliente Android y el portal se prueba en el dispositivo físico antes de aprobar la rama.
+En el host de referencia se confirmaron RemoteDesktop v2, ScreenCast v6 y los plugins GStreamer. Con Codex CLI 0.178.0 se enumeraron 13 sesiones existentes, se consultó el historial de una sesión guardada y se reanudó mediante App Server, sin iniciar un turno. La captura real autorizada por Wayland en el monitor de 1920×1080 produjo 50 fotogramas JPEG (6.278.285 bytes) durante cinco segundos, con el perfil intermedio. La integración completa con el cliente Android se prueba en el dispositivo físico antes de aprobar la rama.
 
 La prueba de codificación sintética de 30 fotogramas JPEG 16:9 de GStreamer dio 0,039 s a 640×360, 0,078 s a 960×540 y 0,215 s a 1600×900 en este equipo. Este ensayo mide codificación local y no el rendimiento de extremo a extremo.
 
