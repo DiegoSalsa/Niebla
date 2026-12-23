@@ -75,3 +75,7 @@ El certificado y la clave privada se generan en cada equipo. Las identidades apr
 10. Repite con audio en modo sistema y por aplicación, verifica que ambos lados oyen audio local y remoto sin eco digital, y comprueba que se restauran las rutas tras revocar o desconectar. Mide la latencia de un impulso sonoro entre equipos y compara el consumo en reposo y con los flujos activos con `./tools/measure.py`.
 
 Las pruebas automatizadas se ejecutan con `/usr/bin/python3 -m unittest discover -s tests -v`.
+
+## Niebla Remote
+
+El módulo Android de escritorio remoto y las conexiones de Codex se integran en los permisos de Niebla Link. Consulta [Niebla Remote](niebla-remote.md) para compilar el cliente, emparejarlo y configurar la conectividad.
