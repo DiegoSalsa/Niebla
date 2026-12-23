@@ -12,12 +12,12 @@ const MAX_TUNNELS = 8;
 const READY = Buffer.from([0]);
 const CLOSED = Buffer.from([2]);
 
-function authorized(request, secret) {
-  if (!/^[0-9a-f]{64}$/.test(secret || "")) return false;
+function authorized(request, channelHash) {
+  if (!/^[0-9a-f]{64}$/.test(channelHash || "")) return false;
   const header = request.headers.authorization || "";
-  const expected = Buffer.from("Bearer " + secret);
-  const actual = Buffer.from(header);
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+  if (!/^Bearer [0-9a-f]{64}$/.test(header)) return false;
+  const actual = createHash("sha256").update(header.slice(7)).digest();
+  return timingSafeEqual(actual, Buffer.from(channelHash, "hex"));
 }
 
 function json(response, code, data) {
@@ -26,10 +26,11 @@ function json(response, code, data) {
 }
 
 /** Only rendezvous metadata is cached. The relayed binary stream is inner mTLS. */
-export function createRelay({ secret, cache, redisUrl } = {}) {
+export function createRelay({ secret, channelHash, cache, redisUrl } = {}) {
+  channelHash ||= secret ? createHash("sha256").update(secret).digest("hex") : "";
   const sessions = new Map();
   const waiting = new Set();
-  const key = "remote:" + createHash("sha256").update(secret || "").digest("hex");
+  const key = "remote:" + channelHash;
   let publisher = null;
   const broker = () => {
     if (!redisUrl) return null;
@@ -43,7 +44,7 @@ export function createRelay({ secret, cache, redisUrl } = {}) {
   const server = http.createServer(async (request, response) => {
     const path = new URL(request.url, "http://localhost").pathname;
     if (path !== "/api/relay") return json(response, 404, { error: "Unknown endpoint" });
-    if (!authorized(request, secret)) return json(response, 403, { error: "Unauthorized" });
+    if (!authorized(request, channelHash)) return json(response, 403, { error: "Unauthorized" });
     try {
       if (request.method === "GET") {
         const pending = await cache.get(key);
@@ -181,7 +182,7 @@ export function createRelay({ secret, cache, redisUrl } = {}) {
     const path = new URL(request.url, "http://localhost").pathname;
     const id = request.headers["x-niebla-session"];
     const role = request.headers["x-niebla-role"];
-    if (path !== "/api/relay" || !authorized(request, secret) ||
+    if (path !== "/api/relay" || !authorized(request, channelHash) ||
         typeof id !== "string" || !SESSION.test(id) || !["listen", "connect"].includes(role)) {
       socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       socket.destroy();
@@ -193,7 +194,7 @@ export function createRelay({ secret, cache, redisUrl } = {}) {
 }
 
 export default createRelay({
-  secret: process.env.NIEBLA_RELAY_CHANNEL,
+  channelHash: process.env.NIEBLA_RELAY_CHANNEL_HASH,
   cache: getCache({ namespace: "niebla-remote" }),
   redisUrl: process.env.REDIS_URL || process.env.KV_URL,
 });
