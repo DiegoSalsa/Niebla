@@ -31,6 +31,14 @@ El servicio sigue ejecutándose en la sesión gráfica del usuario. Los permisos
 
 La transmisión utiliza fotogramas JPEG y audio PCM estéreo de 48 kHz sobre solicitudes acotadas de TLS mutuo. Remote adapta el perfil de JPEG y resolución según los tiempos de respuesta. Los eventos de entrada se aplican en las coordenadas lógicas del monitor seleccionado. La captura de audio usa el monitor PipeWire de la salida predeterminada.
 
+## Control desde el teléfono
+
+- El modo **Panel táctil** mueve el cursor del escritorio de forma relativa. Desliza lentamente para apuntar con precisión, y más rápido para recorrer la pantalla. Toca una vez para el clic principal y toca con dos dedos para el clic derecho.
+- Desliza dos dedos para desplazar páginas y listas. Pellizca para acercar o alejar la imagen, hasta 4×. También puedes usar los controles de zoom de la interfaz.
+- Los botones **Clic**, **Derecho** y **Arrastrar** permiten actuar sobre la posición del cursor sin tocar un elemento pequeño del escritorio. Para arrastrar, apunta primero con el cursor, activa **Arrastrar**, mueve el dedo y pulsa **Soltar**.
+- El modo **Directo** conserva el toque sobre la imagen para quienes prefieren seleccionar por posición. Con la imagen ampliada, desplaza dos dedos para recorrer la zona visible.
+- Abre **Teclado** para escribir o usar las teclas rápidas. Al girar el teléfono, la vista se adapta al formato horizontal.
+
 ## Conectividad
 
 En LAN, Remote comparte la escucha HTTPS de Link. Para acceso directo por Internet, activa la escucha independiente de Remote desde Niebla Settings → Conexiones por Internet. Su puerto predeterminado es 42773. Este puerto solo admite las operaciones de Remote para certificados emparejados. Si el anfitrión dispone de una dirección alcanzable por el teléfono, introduce esa dirección y puerto. La conexión directa a través de NAT requiere que exista una ruta hacia el puerto.
