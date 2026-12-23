@@ -10,8 +10,8 @@ BACKGROUND_END = '#21192e'
 ACCENT = '#dcb2fa'
 
 
-def render_mark(phase=0):
-    scale = 3
+def render_mark(phase=0, resolution=1):
+    scale = 3 * resolution
     size = (300, 132)
     font = ImageFont.truetype(str(FONT_PATH), 23 * scale)
     image = Image.new('RGBA', tuple(v * scale for v in size))
@@ -33,4 +33,4 @@ def render_mark(phase=0):
         wave_y = y + sin(phase * 2 * pi / 36 + a) * scale
         shape.line([(a*scale, wave_y), ((a+6)*scale, wave_y)], fill=(183,148,219,170), width=scale)
     shape.text((x, 105*scale), 'N I E B L A', anchor='mm', fill=(222,209,236,255), font=font)
-    return image.resize(size, Image.Resampling.LANCZOS)
+    return image.resize(tuple(v * resolution for v in size), Image.Resampling.LANCZOS)
