@@ -37,7 +37,7 @@ La transmisión utiliza fotogramas JPEG y audio PCM estéreo de 48 kHz sobre sol
 - Desliza dos dedos para desplazar páginas y listas. Pellizca para acercar o alejar la imagen, hasta 4×. También puedes usar los controles de zoom de la interfaz.
 - Los botones **Clic**, **Derecho** y **Arrastrar** permiten actuar sobre la posición del cursor sin tocar un elemento pequeño del escritorio. Para arrastrar, apunta primero con el cursor, activa **Arrastrar**, mueve el dedo y pulsa **Soltar**.
 - El modo **Directo** conserva el toque sobre la imagen para quienes prefieren seleccionar por posición. Con la imagen ampliada, desplaza dos dedos para recorrer la zona visible.
-- Abre **Teclado** para escribir o usar las teclas rápidas. Al girar el teléfono, la vista se adapta al formato horizontal.
+- Abre **Teclado** para escribir o usar las teclas rápidas. Puedes introducir o pegar textos de varias líneas sin límite fijo de longitud. Al enviarlos, Remote distribuye las pulsaciones en lotes según la capacidad de recepción; **Cancelar resto** detiene el texto aún pendiente de envío. Al girar el teléfono, la vista se adapta al formato horizontal.
 
 ## Conectividad
 

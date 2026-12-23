@@ -204,7 +204,7 @@ class DesktopSession:
                 self.events.extend((monitor, event) for event in events)
             result = {"status": self.status, "error": self.error, "monitors": self.monitors,
                       "monitor": self.monitor, "frame": b64encode(self.frame).decode(),
-                      "audio": b64encode(self.audio).decode()}
+                      "audio": b64encode(self.audio).decode(), "pendingInput": len(self.events)}
             self.frame = self.audio = b""
         self.authorize()
         return result

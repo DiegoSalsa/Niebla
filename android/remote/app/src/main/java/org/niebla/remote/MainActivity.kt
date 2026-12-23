@@ -60,7 +60,7 @@ class RemoteModel : ViewModel() {
     val identity = LinkIdentity()
     private var job: Job? = null
     private var client: LinkClient? = null
-    private val events = ArrayDeque<JSONArray>()
+    private val events = RemoteInputQueue()
     var status by mutableStateOf("")
         private set
     var running by mutableStateOf(false)
@@ -77,44 +77,31 @@ class RemoteModel : ViewModel() {
         private set
     var quality by mutableIntStateOf(1)
         private set
+    var textDraft by mutableStateOf("")
+    var sendingText by mutableStateOf(false)
+        private set
 
     fun event(kind: String, a: Any, b: Any) {
         if (!active || !controlEnabled) return
-        // A newer pointer position supersedes movement that has not been sent.
-        // Never coalesce across a button/key event: click and drag ordering matters.
-        val previous = events.lastOrNull()
-        if (kind == "absolute" && previous?.optString(0) == "absolute") {
-            events.removeLast()
-        }
-        if (kind == "scroll" && previous?.optString(0) == "scroll") {
-            val x = previous.optDouble(1) + (a as Number).toDouble()
-            val y = previous.optDouble(2) + (b as Number).toDouble()
-            if (kotlin.math.abs(x) <= 4096 && kotlin.math.abs(y) <= 4096) {
-                events.removeLast()
-                events.addLast(JSONArray().put("scroll").put(x).put(y))
-                return
-            }
-        }
-        if (events.size >= 128) {
-            disconnect()
-            return
-        }
-        events.addLast(JSONArray().put(kind).put(a).put(b))
+        if (!events.add(RemoteInputEvent(kind, a, b))) disconnect()
     }
 
     fun selectMonitor(index: Int) {
-        if (index == monitor || index !in 0 until monitors) return
+        if (sendingText || index == monitor || index !in 0 until monitors) return
         events.clear()
         frame = null
         monitor = index
     }
 
-    fun text(value: String) {
-        value.codePoints().limit(40).forEach {
-            val keysym = if (it <= 255) it else it or 0x01000000
-            event("keysym", keysym, true)
-            event("keysym", keysym, false)
-        }
+    fun sendText() {
+        if (!active || !controlEnabled || textDraft.isEmpty()) return
+        events.addText(textDraft)
+        textDraft = ""
+        sendingText = true
+    }
+
+    fun cancelText() {
+        events.cancelText()
     }
 
     fun connect(host: String, port: String, code: String, control: Boolean, audio: Boolean, relay: Relay?) {
@@ -134,6 +121,9 @@ class RemoteModel : ViewModel() {
             monitors = 0
             quality = 1
             events.clear()
+            sendingText = false
+            var pendingInput = 0
+            var inputFeedback = false
             var track: AudioTrack? = null
             var session: String? = null
             var success = 0
@@ -153,7 +143,12 @@ class RemoteModel : ViewModel() {
                 }
                 while (isActive) {
                     val batch = JSONArray()
-                    repeat(128) { events.removeFirstOrNull()?.let { batch.put(it) } }
+                    // With newer hosts, respect the observed backlog. Older hosts
+                    // still receive the same conservative text chunks.
+                    val capacity = (256 - pendingInput).coerceIn(0, 128)
+                    for (event in events.drain(maxEvents = capacity, maxTextEvents = if (inputFeedback) 24 else 16)) {
+                        batch.put(JSONArray().put(event.kind).put(event.a).put(event.b))
+                    }
                     val selected = monitor
                     val profile = quality
                     val started = System.nanoTime()
@@ -165,6 +160,9 @@ class RemoteModel : ViewModel() {
                         status = result.optString("error").ifBlank { "Sesión cerrada" }
                         break
                     }
+                    inputFeedback = result.has("pendingInput")
+                    pendingInput = result.optInt("pendingInput", 0).coerceIn(0, 256)
+                    sendingText = events.hasText || (sendingText && pendingInput > 0)
                     active = current == "active"
                     status = if (active) "Conexión cifrada · Niebla Link" else "Autoriza la sesión en Wayland"
                     monitors = result.optJSONArray("monitors")?.length() ?: 0
@@ -206,6 +204,7 @@ class RemoteModel : ViewModel() {
                 controlEnabled = false
                 frame = null
                 events.clear()
+                sendingText = false
                 client = null
             }
         }

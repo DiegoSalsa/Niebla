@@ -126,7 +126,6 @@ private class PointerControls(private val model: RemoteModel) {
 internal fun RemoteDesktopScreen(model: RemoteModel) {
     var mode by rememberSaveable { mutableStateOf(PointerMode.Trackpad) }
     var keyboardVisible by rememberSaveable { mutableStateOf(false) }
-    var text by rememberSaveable { mutableStateOf("") }
     var monitorMenu by remember { mutableStateOf(false) }
     val controls = remember(model.monitor) { PointerControls(model) }
     val hasFrame by remember { derivedStateOf { model.frame != null } }
@@ -154,7 +153,7 @@ internal fun RemoteDesktopScreen(model: RemoteModel) {
                             overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.secondary)
                     }
                     if (model.monitors > 1) Box {
-                        TextButton(onClick = { monitorMenu = true }) { Text("Pantalla ${model.monitor + 1}") }
+                        TextButton(onClick = { monitorMenu = true }, enabled = !model.sendingText) { Text("Pantalla ${model.monitor + 1}") }
                         DropdownMenu(monitorMenu, { monitorMenu = false }) {
                             repeat(model.monitors) { index ->
                                 DropdownMenuItem(text = { Text("Pantalla ${index + 1}") }, onClick = {
@@ -207,13 +206,21 @@ internal fun RemoteDesktopScreen(model: RemoteModel) {
                     ZoomButtons(controls, Modifier.fillMaxWidth())
                 }
 
+                if (model.sendingText) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        LinearProgressIndicator(Modifier.weight(1f))
+                        Text("Enviando texto", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium)
+                        TextButton(onClick = model::cancelText) { Text("Cancelar resto") }
+                    }
+                }
+
                 if (enabled && keyboardVisible) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(text, { text = it.take(40) }, label = { Text("Escribir") },
-                            modifier = Modifier.weight(1f).focusRequester(keyboardFocus), singleLine = true,
+                        OutlinedTextField(model.textDraft, { model.textDraft = it }, label = { Text("Escribir") },
+                            modifier = Modifier.weight(1f).focusRequester(keyboardFocus), maxLines = 4,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { model.text(text); text = "" }))
-                        TextButton(onClick = { model.text(text); text = "" }) { Text("Enviar") }
+                            keyboardActions = KeyboardActions(onSend = { controls.finishDrag(); model.sendText() }))
+                        TextButton(onClick = { controls.finishDrag(); model.sendText() }, enabled = model.textDraft.isNotEmpty()) { Text("Enviar") }
                         TextButton(onClick = { keyboardVisible = false; softwareKeyboard?.hide() }) { Text("Cerrar") }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

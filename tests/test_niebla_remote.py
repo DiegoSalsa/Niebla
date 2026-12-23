@@ -90,6 +90,36 @@ class RemoteTest(unittest.TestCase):
             self.assertEqual(self.request("poll", {"session": result["session"]})[0], 403)
             session.thread.join(1)
 
+    def test_poll_reports_queued_input_for_flow_control(self):
+        self.pair()
+        self.host.local("allow", self.peer, remote.SCREEN)
+        self.host.local("allow", self.peer, remote.INPUT)
+        entered = Event()
+
+        def wait(session):
+            session.status = "active"
+            entered.set()
+            session.stopped.wait(5)
+
+        with patch.object(remote.DesktopSession, "run", wait):
+            status, result = self.request("start", {"control": True, "audio": False})
+            self.assertEqual(status, 200)
+            self.assertTrue(entered.wait(1))
+            session = self.host.remote_desktop.session
+            events = [["keysym", 65, True], ["keysym", 65, False]] * 12
+            data = {"session": result["session"], "events": events}
+            status, result = self.request("poll", data)
+            self.assertEqual(status, 200)
+            self.assertEqual(result["pendingInput"], 24)
+            status, result = self.request("poll", data)
+            self.assertEqual(result["pendingInput"], 48)
+            with session.lock:
+                session.events.clear()
+            status, result = self.request("poll", {"session": data["session"]})
+            self.assertEqual(result["pendingInput"], 0)
+            self.host.remote_desktop.stop(self.peer)
+            session.thread.join(1)
+
     def test_direct_internet_listener_limits_paths(self):
         self.pair()
         server = RemoteListener("127.0.0.1", 0, self.host)
