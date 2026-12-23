@@ -147,6 +147,14 @@ ColumnLayout {
             }
         }
 
+        SettingRow {
+            visible: !!link.state.remoteCodex?.peer
+            title: qsTr("Codex · Niebla Remote")
+            detail: qsTr("Conexión activa")
+            action: qsTr("Desconectar")
+            onActivated: link.act("remoteStop", link.state.remoteCodex.peer, "")
+        }
+
         RowLayout {
             Layout.fillWidth: true
             C.Label {
@@ -230,7 +238,10 @@ ColumnLayout {
                     { key: "audio", name: qsTr("Compartir audio conmigo") },
                     { key: "remoteScreen", name: qsTr("Remote · Ver mis pantallas") },
                     { key: "remoteInput", name: qsTr("Remote · Controlar mi escritorio") },
-                    { key: "remoteAudio", name: qsTr("Remote · Escuchar mi salida de audio") }
+                    { key: "remoteAudio", name: qsTr("Remote · Escuchar mi salida de audio") },
+                    { key: "remoteCodex", name: qsTr("Remote · Consultar mis sesiones de Codex") },
+                    { key: "remoteCodexControl", name: qsTr("Remote · Continuar sesiones de Codex") },
+                    { key: "remoteCodexApproval", name: qsTr("Remote · Resolver autorizaciones de Codex") }
                 ]
                 SettingRow {
                     required property var modelData

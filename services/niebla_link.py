@@ -28,6 +28,7 @@ import niebla_link_desktop as desktop_share
 import niebla_link_discovery as discovery
 import niebla_link_projects as project_sync
 import niebla_link_remote as remote_desktop
+import niebla_link_remote_codex as remote_codex
 import niebla_link_settings as settings_sync
 import niebla_link_terminal as terminal
 import niebla_link_transport as net
@@ -38,7 +39,7 @@ NAME = "org.niebla.Link"
 LINK_VERSION = "1.2"
 PATH = "/org/niebla/Link"
 PROPERTIES = "org.freedesktop.DBus.Properties"
-CAPABILITIES = {"clipboard", "clipboardSync", "files", "metrics", "settings", "terminal", "projects", "wake", "input", "audio"} | remote_desktop.CAPS
+CAPABILITIES = {"clipboard", "clipboardSync", "files", "metrics", "settings", "terminal", "projects", "wake", "input", "audio"} | remote_desktop.CAPS | remote_codex.CAPS
 SENSOR_SERVICE = "org.kde.ksystemstats1"
 SENSOR_PATH = "/org/kde/ksystemstats1"
 SENSORS = {"cpu/all/usage": "cpu", "memory/physical/usedPercent": "ram", "gpu/all/usage": "gpu"}
@@ -203,6 +204,7 @@ class Link:
         self.connections = set()
         self.desktop = desktop_share.Desktop(self, directory)
         self.remote_desktop = remote_desktop.Remote(self)
+        self.remote_codex = remote_codex.CodexRemote(self)
 
     def trust(self, peers):
         return net.tls(self.pem, server=True, certificates=[peer["certificate"] for peer in peers.values()])
@@ -233,6 +235,7 @@ class Link:
             for connection in self.connections:
                 net.shutdown(connection)
         self.remote_desktop.stop()
+        self.remote_codex.stop()
         self.desktop.close()
         self.terminals.close_peer()
         for server in self.servers:
@@ -404,7 +407,8 @@ class Link:
                     **desktop_peers.get(peer, {}),
                 })
             return {"id": self.id, "version": LINK_VERSION, "devices": devices, "discovery": len(self.avahi) == 2,
-                    "error": self.error, "desktop": desktop_state, "remote": self.remote_desktop.view()}
+                    "error": self.error, "desktop": desktop_state, "remote": self.remote_desktop.view(),
+                    "remoteCodex": self.remote_codex.view()}
 
     def require(self, peer, cap=None, ticket=None):
         allowed = self.peers.get(peer)
@@ -459,6 +463,7 @@ class Link:
             return
         if action == "remoteStop":
             self.remote_desktop.stop(peer)
+            self.remote_codex.stop(peer)
             return
         if not net.DEVICE.fullmatch(peer) or peer == self.id:
             raise ValueError("Equipo inválido.")
@@ -474,6 +479,7 @@ class Link:
             self.terminals.close_peer(peer)
             self.projects.forget(peer)
             self.remote_desktop.stop(peer)
+            self.remote_codex.stop(peer)
             self.desktop.revoke(peer, forget=True)
             return
         if action == "desktopLayout":
@@ -564,6 +570,8 @@ class Link:
                     self.permissions[peer][value] = object()
                     if value == "clipboard":
                         self.texts.pop(peer, None)
+            if action == "revoke" and value in remote_codex.CAPS:
+                self.remote_codex.stop(peer)
             if action == "revoke" and value in remote_desktop.CAPS:
                 self.remote_desktop.stop(peer, value)
             if action == "revoke" and value == "terminal":
@@ -1013,6 +1021,8 @@ class Link:
         return {}
 
     def remote(self, request, peer, method):
+        if request.path.startswith("/v1/remote/codex/"):
+            return self.remote_codex.request(request, peer, method)
         if request.path.startswith("/v1/remote/"):
             return self.remote_desktop.request(request, peer, method)
         actions = {("GET", "/v1/status"): None, ("GET", "/v1/metrics"): "metrics",
@@ -1137,6 +1147,7 @@ class Session:
         self.link.terminals.expire(now)
         self.link.desktop.tick(now)
         self.link.remote_desktop.tick(now)
+        self.link.remote_codex.tick(now)
         state = self.encode()
         if state != self.previous:
             self.previous = state
