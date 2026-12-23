@@ -3,12 +3,15 @@
 from base64 import b64encode
 from collections import deque
 import os
+import secrets
+import time
 from threading import Event, RLock, Thread
 from time import monotonic
 import subprocess
 
 from gi.repository import GLib, Gio
 
+import niebla_core as core
 import niebla_link_audio as audio
 from niebla_link_input import validate_events
 from niebla_link_portal import Portal, REMOTE, SESSION
@@ -17,11 +20,16 @@ import niebla_link_transport as net
 SCREEN = "remoteScreen"
 INPUT = "remoteInput"
 AUDIO = "remoteAudio"
-CAPS = {SCREEN, INPUT, AUDIO}
+UNATTENDED = "remoteUnattended"
+CAPS = {SCREEN, INPUT, AUDIO, UNATTENDED}
 PROFILES = ((640, 5, 45), (960, 10, 60), (1600, 15, 75))
 LEASE = 8
 MAX_FRAME = 2 * 1024 * 1024
 MAX_AUDIO = 48000 * 4 // 2
+
+
+def lease_time():
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
 
 
 def gst():
@@ -158,8 +166,9 @@ class DesktopSession:
         self.owner, self.peer = owner, peer
         self.control, self.sound, self.tickets = control, sound, tickets
         self.stopped = Event()
+        self.id = secrets.token_urlsafe(24)
         self.lock = RLock()
-        self.deadline = monotonic() + LEASE
+        self.deadline = lease_time() + LEASE
         self.monitor = 0
         self.quality = 1
         self.monitors = []
@@ -187,7 +196,7 @@ class DesktopSession:
             if len(self.events) + len(events) > 256:
                 self.stopped.set()
                 raise net.Rejected(429, "Demasiados eventos pendientes.")
-            self.deadline = monotonic() + LEASE
+            self.deadline = lease_time() + LEASE
             if self.monitor != monitor:
                 self.frame = b""
             self.monitor, self.quality = monitor, quality
@@ -222,14 +231,18 @@ class DesktopSession:
             portal = Portal(self.stopped)
             if not unlocked(portal):
                 raise RuntimeError("Desbloquea el escritorio para iniciar Niebla Remote.")
-            session, streams, _ = portal.desktop(self.control)
+            persist = UNATTENDED in self.tickets
+            restore = self.owner.take_restore(self) if persist else None
+            session, streams, token = portal.desktop(self.control, persist, restore)
+            if persist and token:
+                self.owner.save_restore(self, token)
             portal.watch(SESSION, "Closed", lambda *_: self.stopped.set(), path=session)
             self.authorize()
             if not unlocked(portal):
                 raise RuntimeError("El escritorio se bloqueó.")
             nodes = []
             for node, properties in streams[:64]:
-                width, height = properties.get("size", (0, 0))
+                width, height = properties.get("logical_size", properties.get("size", (0, 0)))
                 if 0 < width <= 32768 and 0 < height <= 32768:
                     nodes.append((node, (width, height)))
             if not nodes:
@@ -241,11 +254,12 @@ class DesktopSession:
                 self.monitors = [{"width": size[0], "height": size[1]} for _, size in nodes]
                 self.status = "active"
             previous = None
+            pressed = set()
             check = 0
             while not self.stopped.is_set():
                 portal.pump()
                 self.authorize()
-                if monotonic() > self.deadline:
+                if lease_time() > self.deadline:
                     break
                 if monotonic() >= check:
                     if not unlocked(portal):
@@ -260,6 +274,11 @@ class DesktopSession:
                     with self.lock:
                         self.monitor = 0
                 node, size = nodes[monitor]
+                if previous is not None and previous[0] != monitor:
+                    for kind, code in pressed:
+                        self.authorize()
+                        self.input(portal, session, node, size, (kind, code, False))
+                    pressed.clear()
                 if previous != (monitor, quality):
                     capture.configure(node, size, quality)
                     previous = (monitor, quality)
@@ -267,6 +286,12 @@ class DesktopSession:
                     self.authorize()
                     if target == monitor:
                         self.input(portal, session, node, size, event)
+                        kind, code, down = event
+                        if kind in ("key", "keysym", "button"):
+                            if down:
+                                pressed.add((kind, code))
+                            else:
+                                pressed.discard((kind, code))
                 frame = capture.sample()
                 pcm = sound.sample() if sound else b""
                 with self.lock:
@@ -297,6 +322,32 @@ class Remote:
         self.link = link
         self.lock = RLock()
         self.session = None
+        self.tokens_path = link.directory / "remote-restore.json"
+        self.tokens = core.read_json(self.tokens_path, {})
+        if not isinstance(self.tokens, dict):
+            self.tokens = {}
+
+    def take_restore(self, session):
+        session.authorize()
+        key = "control" if session.control else "view"
+        with self.link.lock, self.lock:
+            session.authorize()
+            values = self.tokens.get(session.peer, {})
+            token = values.pop(key, None)
+            core.write_json(self.tokens_path, self.tokens)
+            return token
+
+    def save_restore(self, session, token):
+        with self.link.lock, self.lock:
+            session.authorize()
+            key = "control" if session.control else "view"
+            self.tokens.setdefault(session.peer, {})[key] = token
+            core.write_json(self.tokens_path, self.tokens)
+
+    def forget(self, peer):
+        with self.lock:
+            if self.tokens.pop(peer, None) is not None:
+                core.write_json(self.tokens_path, self.tokens)
 
     def start(self, peer, value):
         if not isinstance(value, dict) or any(type(value.get(k)) is not bool for k in ("control", "audio")):
@@ -307,13 +358,15 @@ class Remote:
         if value["audio"]:
             caps.append(AUDIO)
         with self.link.lock:
+            if UNATTENDED in self.link.require(peer)["allowed"]:
+                caps.append(UNATTENDED)
             tickets = {cap: self.link.ticket(peer, cap) for cap in caps if self.link.require(peer, cap)}
             with self.lock:
                 if self.session and self.session.thread.is_alive():
                     raise net.Rejected(409, "Ya existe una sesión remota.")
                 self.session = DesktopSession(self, peer, value["control"], value["audio"], tickets)
                 self.session.thread.start()
-        return {"status": "pending"}
+        return {"status": "pending", "session": self.session.id}
 
     def stop(self, peer=None, cap=None):
         with self.lock:
@@ -324,7 +377,7 @@ class Remote:
     def tick(self, now):
         with self.lock:
             session = self.session
-            if session and now > session.deadline:
+            if session and lease_time() > session.deadline:
                 session.stopped.set()
 
     def view(self):
@@ -340,14 +393,16 @@ class Remote:
         with self.link.lock:
             self.link.require(peer, SCREEN)
         value = request.json_body(32768)
+        if not isinstance(value, dict):
+            raise net.Rejected(400, "Solicitud inválida.")
         if request.path == "/v1/remote/start":
             return self.start(peer, value)
         with self.lock:
             session = self.session
-            if not session or session.peer != peer:
+            if not session or session.peer != peer or value.get("session") != session.id:
                 raise net.Rejected(404, "No hay una sesión remota para este equipo.")
         if request.path == "/v1/remote/stop":
-            self.stop(peer)
+            session.stopped.set()
             return {}
         if request.path == "/v1/remote/poll":
             if session.stopped.is_set():

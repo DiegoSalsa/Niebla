@@ -110,6 +110,7 @@ PlasmoidItem {
                         checkable: false
                         checked: !!linkState.id
                         caption: !checked ? qsTr("Desactivado")
+                                 : linkState.remote?.peer || linkState.remoteCodex?.peer ? qsTr("Niebla Remote conectado")
                                  : !linkState.discovery ? qsTr("Descubrimiento no disponible")
                                  : qsTr("%1 en la red").arg((linkState.devices || []).filter(device => device.available).length)
                         onClicked: {

@@ -246,6 +246,7 @@ ColumnLayout {
                     { key: "remoteScreen", name: qsTr("Remote · Ver mis pantallas") },
                     { key: "remoteInput", name: qsTr("Remote · Controlar mi escritorio") },
                     { key: "remoteAudio", name: qsTr("Remote · Escuchar mi salida de audio") },
+                    { key: "remoteUnattended", name: qsTr("Remote · Recordar la autorización de Wayland") },
                     { key: "remoteCodex", name: qsTr("Remote · Consultar mis sesiones de Codex") },
                     { key: "remoteCodexControl", name: qsTr("Remote · Continuar sesiones de Codex") },
                     { key: "remoteCodexApproval", name: qsTr("Remote · Resolver autorizaciones de Codex") }

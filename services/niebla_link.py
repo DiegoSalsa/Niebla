@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import signal
 import socket
+import ssl
 import stat
 import subprocess
 import sys
@@ -455,10 +456,11 @@ class Link:
             return
         if action == "remotePair":
             data = json.loads(value)
-            certificate, name = data.get("certificate", ""), data.get("name", "")
-            if not isinstance(certificate, str) or len(certificate) > 4096 or not isinstance(name, str) or not 1 <= len(name) <= 120:
+            if not isinstance(data, dict):
                 raise ValueError("Identidad móvil inválida.")
-            import ssl
+            certificate, name = data.get("certificate", ""), data.get("name", "")
+            if not isinstance(certificate, str) or len(certificate) > 4096 or not isinstance(name, str) or not 1 <= len(name) <= 120 or not name.isprintable():
+                raise ValueError("Identidad móvil inválida.")
             if certificate.count(net.PEM_END) != 1 or "PRIVATE KEY" in certificate:
                 raise ValueError("Se requiere únicamente el certificado público.")
             if not net.DEVICE.fullmatch(peer) or peer == self.id or net.device_id(ssl.PEM_cert_to_DER_cert(certificate)) != peer:
@@ -488,6 +490,7 @@ class Link:
             self.terminals.close_peer(peer)
             self.projects.forget(peer)
             self.remote_desktop.stop(peer)
+            self.remote_desktop.forget(peer)
             self.remote_codex.stop(peer)
             self.desktop.revoke(peer, forget=True)
             return
@@ -583,6 +586,7 @@ class Link:
                 self.remote_codex.stop(peer)
             if action == "revoke" and value in remote_desktop.CAPS:
                 self.remote_desktop.stop(peer, value)
+                self.remote_desktop.forget(peer)
             if action == "revoke" and value == "terminal":
                 self.terminals.close_peer(peer)
             if action == "revoke" and value in desktop_share.CAPS:
@@ -1117,6 +1121,15 @@ class Session:
         self.loop = GLib.MainLoop()
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         self.sensors = Sensors(self.bus)
+        self.bus.signal_subscribe("org.freedesktop.ScreenSaver", "org.freedesktop.ScreenSaver",
+                                  "ActiveChanged", None, None, Gio.DBusSignalFlags.NONE, self.desktop_inactive)
+        try:
+            self.system_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+            self.system_bus.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager",
+                                             "PrepareForSleep", "/org/freedesktop/login1", None,
+                                             Gio.DBusSignalFlags.NONE, self.desktop_inactive)
+        except GLib.Error:
+            self.system_bus = None
         self.link = Link(core.STATE / "link", self.sensors.read)
         self.introspection = Gio.DBusNodeInfo.new_for_xml(XML)
         self.bus.register_object(PATH, self.introspection.interfaces[0], self.dispatch, self.property, None)
@@ -1125,6 +1138,10 @@ class Session:
         self.exit_code = 0
         self.owner = Gio.bus_own_name_on_connection(self.bus, NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
                                                     self.ready, self.lost)
+
+    def desktop_inactive(self, _bus, _sender, _path, _interface, _signal, parameters):
+        if parameters.unpack()[0]:
+            self.link.remote_desktop.stop()
 
     def ready(self, *_args):
         try:
