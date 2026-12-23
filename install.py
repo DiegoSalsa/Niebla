@@ -350,18 +350,24 @@ def configure_window_decoration():
     }.items():
         core.write("kwinrc", group, key, value)
 
-    # KWin también guardó la regla anterior de Niebla con un UUID.
+    # Migra las reglas de Niebla que imponían un marco a aplicaciones con barra propia.
     rules = core.CONFIG / "kwinrulesrc"
     if not rules.is_file():
         return
+    legacy_classes = {
+        "Controles de Niebla en Codex": "chatgpt",
+        "Controles de Niebla en Firefox": "org.mozilla.firefox",
+    }
     groups = core.read(rules, "General", "Order").split(",")
     for group in filter(None, groups):
-        if group != "niebla-chatgpt-decoration" and (
-                core.read(rules, group, "Description") != "Controles de Niebla en Codex"
-                or core.read(rules, group, "wmclassmatch") != "1"):
+        app = core.read(rules, group, "wmclass").casefold()
+        if group == "niebla-chatgpt-decoration":
+            expected = "chatgpt"
+        elif core.read(rules, group, "wmclassmatch") == "1":
+            expected = legacy_classes.get(core.read(rules, group, "Description"))
+        else:
             continue
-        if (core.read(rules, group, "wmclass").casefold() == "chatgpt"
-                and core.read(rules, group, "decorationpolicy") == "server"):
+        if app == expected and core.read(rules, group, "decorationpolicy") == "server":
             core.write(rules, group, "decorationpolicy", "client-preference")
 
 

@@ -102,15 +102,18 @@ class DesktopAppearanceTest(unittest.TestCase):
                 else:
                     write.assert_not_called()
 
-    def test_migrates_legacy_niebla_chatgpt_rules(self):
+    def test_migrates_legacy_niebla_client_decoration_rules(self):
         legacy = {"Description": "Controles de Niebla en Codex", "wmclassmatch": "1",
                   "wmclass": "Chatgpt", "decorationpolicy": "server"}
         groups = {
-            "General": {"Order": "legacy-id,niebla-chatgpt-decoration,firefox,user-chatgpt"},
+            "General": {"Order": "legacy-id,niebla-chatgpt-decoration,firefox,user-chatgpt,user-firefox,mismatched-app"},
             "legacy-id": legacy,
             "niebla-chatgpt-decoration": {"wmclass": "chatgpt", "decorationpolicy": "server"},
-            "firefox": legacy | {"wmclass": "org.mozilla.firefox"},
+            "firefox": legacy | {"Description": "Controles de Niebla en Firefox",
+                                 "wmclass": "org.mozilla.firefox"},
             "user-chatgpt": legacy | {"Description": "Regla personal"},
+            "user-firefox": legacy | {"Description": "Regla personal", "wmclass": "org.mozilla.firefox"},
+            "mismatched-app": legacy | {"wmclass": "org.mozilla.firefox"},
         }
 
         with TemporaryDirectory() as directory, patch.object(install.core, "CONFIG", Path(directory)):
@@ -123,6 +126,7 @@ class DesktopAppearanceTest(unittest.TestCase):
         self.assertEqual([call.args[1:] for call in write.call_args_list if call.args[0] == rules], [
             ("legacy-id", "decorationpolicy", "client-preference"),
             ("niebla-chatgpt-decoration", "decorationpolicy", "client-preference"),
+            ("firefox", "decorationpolicy", "client-preference"),
         ])
 
 
